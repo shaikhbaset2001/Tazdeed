@@ -166,6 +166,22 @@ create table if not exists public.payments (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.sync_logs (
+  id text primary key,
+  direction text not null,
+  summary text not null,
+  records_affected integer not null default 0,
+  status text not null default 'success',
+  spreadsheet_id text,
+  timestamp timestamptz not null default now()
+);
+
+create table if not exists public.app_settings (
+  key text primary key,
+  value_json jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 -- Enable Row-Level Security (public read only for published courses/packages/teachers)
 alter table public.courses enable row level security;
 alter table public.packages enable row level security;
@@ -178,7 +194,15 @@ alter table public.class_sessions enable row level security;
 alter table public.homework_tasks enable row level security;
 alter table public.progress_reports enable row level security;
 alter table public.payments enable row level security;
+alter table public.sync_logs enable row level security;
+alter table public.app_settings enable row level security;
 
+drop policy if exists "Public read published courses" on public.courses;
 create policy "Public read published courses" on public.courses for select using (is_published = true);
+
+drop policy if exists "Public read published packages" on public.packages;
 create policy "Public read published packages" on public.packages for select using (is_published = true);
+
+drop policy if exists "Public read teachers" on public.teachers;
 create policy "Public read teachers" on public.teachers for select using (true);
+

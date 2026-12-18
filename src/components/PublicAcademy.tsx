@@ -210,7 +210,7 @@ export function PublicAcademy({
             <div className="lg:col-span-6">
               <div className="w-full h-full min-h-[340px] lg:min-h-[460px] rounded-lg overflow-hidden border border-[#E5E1D6] bg-[#F2EFE7]">
                 <ResilientImage
-                  src="/src/assets/images/hero_scholarly_study_1797441249642.jpg"
+                  src="/images/hero_scholarly_study.jpg"
                   alt="Tazdeed serene scholarly Quran study desk bathed in warm morning light"
                   className="w-full h-full object-cover"
                   fallbackTitle="Tazdeed Scholarly Study"
