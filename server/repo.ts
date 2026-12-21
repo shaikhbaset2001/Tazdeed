@@ -16,7 +16,7 @@ import type {
   SyncLog,
   Teacher,
   TuitionPackage,
-} from '../src/types/tazdeed';
+} from '../src/types/tazdeed.js';
 import {
   claimAdminPasscode as claimLocalAdminPasscode,
   db,
@@ -25,7 +25,7 @@ import {
   isAdminClaimed as isLocalAdminClaimed,
   verifyAdminPasscode as verifyLocalAdminPasscode,
   type AcademyDatabase,
-} from './store';
+} from './store.js';
 
 let supabaseClientCache: SupabaseClient | null | undefined = undefined;
 let seedChecked = false;
@@ -411,57 +411,65 @@ async function ensureSupabaseSeeded(sb: SupabaseClient): Promise<void> {
 async function fetchSnapshot(): Promise<AcademyDatabase> {
   const sb = getClient();
   if (!sb) return db;
-  await ensureSupabaseSeeded(sb);
+  try {
+    await ensureSupabaseSeeded(sb);
 
-  const [
-    coursesRes,
-    packagesRes,
-    teachersRes,
-    studentsRes,
-    guardiansRes,
-    linksRes,
-    requestsRes,
-    sessionsRes,
-    homeworkRes,
-    reportsRes,
-    paymentsRes,
-    syncLogsRes,
-  ] = await Promise.all([
-    sb.from('courses').select('*').order('sort_order', { ascending: true }),
-    sb.from('packages').select('*').order('monthly_fee_usd', { ascending: true }),
-    sb.from('teachers').select('*'),
-    sb.from('students').select('*').order('updated_at', { ascending: false }),
-    sb.from('guardians').select('*').order('updated_at', { ascending: false }),
-    sb.from('guardian_student_links').select('*'),
-    sb.from('onboarding_requests').select('*').order('created_at', { ascending: false }),
-    sb.from('class_sessions').select('*').order('scheduled_start_utc', { ascending: true }),
-    sb.from('homework_tasks').select('*').order('updated_at', { ascending: false }),
-    sb.from('progress_reports').select('*').order('published_at', { ascending: false }),
-    sb.from('payments').select('*').order('updated_at', { ascending: false }),
-    sb.from('sync_logs').select('*').order('timestamp', { ascending: false }).limit(50),
-  ]);
+    const [
+      coursesRes,
+      packagesRes,
+      teachersRes,
+      studentsRes,
+      guardiansRes,
+      linksRes,
+      requestsRes,
+      sessionsRes,
+      homeworkRes,
+      reportsRes,
+      paymentsRes,
+      syncLogsRes,
+    ] = await Promise.all([
+      sb.from('courses').select('*').order('sort_order', { ascending: true }),
+      sb.from('packages').select('*').order('monthly_fee_usd', { ascending: true }),
+      sb.from('teachers').select('*'),
+      sb.from('students').select('*').order('updated_at', { ascending: false }),
+      sb.from('guardians').select('*').order('updated_at', { ascending: false }),
+      sb.from('guardian_student_links').select('*'),
+      sb.from('onboarding_requests').select('*').order('created_at', { ascending: false }),
+      sb.from('class_sessions').select('*').order('scheduled_start_utc', { ascending: true }),
+      sb.from('homework_tasks').select('*').order('updated_at', { ascending: false }),
+      sb.from('progress_reports').select('*').order('published_at', { ascending: false }),
+      sb.from('payments').select('*').order('updated_at', { ascending: false }),
+      sb.from('sync_logs').select('*').order('timestamp', { ascending: false }).limit(50),
+    ]);
 
-  if (coursesRes.error) {
-    console.warn('[Supabase read fallback to local preview]:', coursesRes.error.message);
+    if (coursesRes.error || packagesRes.error || teachersRes.error) {
+      console.warn(
+        '[Supabase read fallback to local preview]:',
+        coursesRes.error?.message || packagesRes.error?.message || teachersRes.error?.message
+      );
+      return db;
+    }
+
+    return {
+      courses: (coursesRes.data || []).map((r) => fromCourseRow(r as Record<string, unknown>)),
+      packages: (packagesRes.data || []).map((r) => fromPackageRow(r as Record<string, unknown>)),
+      teachers: (teachersRes.data || []).map((r) => fromTeacherRow(r as Record<string, unknown>)),
+      students: (studentsRes.data || []).map((r) => fromStudentRow(r as Record<string, unknown>)),
+      guardians: (guardiansRes.data || []).map((r) => fromGuardianRow(r as Record<string, unknown>)),
+      links: (linksRes.data || []).map((r) => fromLinkRow(r as Record<string, unknown>)),
+      onboardingRequests: (requestsRes.data || []).map((r) =>
+        fromOnboardingRow(r as Record<string, unknown>)
+      ),
+      sessions: (sessionsRes.data || []).map((r) => fromSessionRow(r as Record<string, unknown>)),
+      homework: (homeworkRes.data || []).map((r) => fromHomeworkRow(r as Record<string, unknown>)),
+      reports: (reportsRes.data || []).map((r) => fromReportRow(r as Record<string, unknown>)),
+      payments: (paymentsRes.data || []).map((r) => fromPaymentRow(r as Record<string, unknown>)),
+      syncLogs: (syncLogsRes.data || []).map((r) => fromSyncLogRow(r as Record<string, unknown>)),
+    };
+  } catch (err) {
+    console.warn('[Supabase fetchSnapshot exception, falling back to local preview]:', err);
     return db;
   }
-
-  return {
-    courses: (coursesRes.data || []).map((r) => fromCourseRow(r as Record<string, unknown>)),
-    packages: (packagesRes.data || []).map((r) => fromPackageRow(r as Record<string, unknown>)),
-    teachers: (teachersRes.data || []).map((r) => fromTeacherRow(r as Record<string, unknown>)),
-    students: (studentsRes.data || []).map((r) => fromStudentRow(r as Record<string, unknown>)),
-    guardians: (guardiansRes.data || []).map((r) => fromGuardianRow(r as Record<string, unknown>)),
-    links: (linksRes.data || []).map((r) => fromLinkRow(r as Record<string, unknown>)),
-    onboardingRequests: (requestsRes.data || []).map((r) =>
-      fromOnboardingRow(r as Record<string, unknown>)
-    ),
-    sessions: (sessionsRes.data || []).map((r) => fromSessionRow(r as Record<string, unknown>)),
-    homework: (homeworkRes.data || []).map((r) => fromHomeworkRow(r as Record<string, unknown>)),
-    reports: (reportsRes.data || []).map((r) => fromReportRow(r as Record<string, unknown>)),
-    payments: (paymentsRes.data || []).map((r) => fromPaymentRow(r as Record<string, unknown>)),
-    syncLogs: (syncLogsRes.data || []).map((r) => fromSyncLogRow(r as Record<string, unknown>)),
-  };
 }
 
 export const repo = {
@@ -473,12 +481,17 @@ export const repo = {
     if (hasAdminPasscodeEnv()) return true;
     const sb = getClient();
     if (!sb) return isLocalAdminClaimed();
-    const { data } = await sb
-      .from('app_settings')
-      .select('value_json')
-      .eq('key', 'admin_passcode_hash')
-      .maybeSingle();
-    return Boolean(data?.value_json && (data.value_json as { hash?: string }).hash);
+    try {
+      const { data, error } = await sb
+        .from('app_settings')
+        .select('value_json')
+        .eq('key', 'admin_passcode_hash')
+        .maybeSingle();
+      if (error) return isLocalAdminClaimed();
+      return Boolean(data?.value_json && (data.value_json as { hash?: string }).hash);
+    } catch {
+      return isLocalAdminClaimed();
+    }
   },
 
   async claimAdminPasscode(passcode: string): Promise<boolean> {
@@ -487,14 +500,19 @@ export const repo = {
     if (clean.length < 6) return false;
     const sb = getClient();
     if (!sb) return claimLocalAdminPasscode(clean);
-    const salt = crypto.randomBytes(16).toString('hex');
-    const hash = hashScrypt(clean, salt);
-    const { error } = await sb.from('app_settings').insert({
-      key: 'admin_passcode_hash',
-      value_json: { salt, hash },
-      updated_at: new Date().toISOString(),
-    });
-    return !error;
+    try {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashScrypt(clean, salt);
+      const { error } = await sb.from('app_settings').insert({
+        key: 'admin_passcode_hash',
+        value_json: { salt, hash },
+        updated_at: new Date().toISOString(),
+      });
+      if (error) return claimLocalAdminPasscode(clean);
+      return true;
+    } catch {
+      return claimLocalAdminPasscode(clean);
+    }
   },
 
   async verifyAdminPasscode(passcode: string): Promise<boolean> {
@@ -505,17 +523,22 @@ export const repo = {
     }
     const sb = getClient();
     if (!sb) return verifyLocalAdminPasscode(clean);
-    const { data } = await sb
-      .from('app_settings')
-      .select('value_json')
-      .eq('key', 'admin_passcode_hash')
-      .maybeSingle();
-    const stored = data?.value_json as { salt?: string; hash?: string } | undefined;
-    if (!stored?.salt || !stored?.hash) return false;
-    const candidateBuf = Buffer.from(hashScrypt(clean, stored.salt), 'hex');
-    const storedBuf = Buffer.from(stored.hash, 'hex');
-    if (candidateBuf.length !== storedBuf.length) return false;
-    return crypto.timingSafeEqual(candidateBuf, storedBuf);
+    try {
+      const { data, error } = await sb
+        .from('app_settings')
+        .select('value_json')
+        .eq('key', 'admin_passcode_hash')
+        .maybeSingle();
+      if (error) return verifyLocalAdminPasscode(clean);
+      const stored = data?.value_json as { salt?: string; hash?: string } | undefined;
+      if (!stored?.salt || !stored?.hash) return verifyLocalAdminPasscode(clean);
+      const candidateBuf = Buffer.from(hashScrypt(clean, stored.salt), 'hex');
+      const storedBuf = Buffer.from(stored.hash, 'hex');
+      if (candidateBuf.length !== storedBuf.length) return false;
+      return crypto.timingSafeEqual(candidateBuf, storedBuf);
+    } catch {
+      return verifyLocalAdminPasscode(clean);
+    }
   },
 
   async getSnapshot(): Promise<AcademyDatabase> {

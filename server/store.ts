@@ -17,7 +17,7 @@ import type {
   Teacher,
   TuitionPackage,
   UserRole,
-} from '../src/types/tazdeed';
+} from '../src/types/tazdeed.js';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
@@ -112,10 +112,20 @@ export function sanitizeExternalUrl(url?: string): string | undefined {
 }
 
 export function getSupabaseClient(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+  const rawUrl = process.env.SUPABASE_URL?.trim().replace(/^['"]|['"]$/g, '');
+  const rawKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim().replace(/^['"]|['"]$/g, '');
+  if (!rawUrl || !rawKey) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      console.warn('[Supabase config warning]: SUPABASE_URL must start with https://');
+      return null;
+    }
+    return createClient(parsed.toString(), rawKey, { auth: { persistSession: false } });
+  } catch (err) {
+    console.warn('[Supabase config warning]: Invalid SUPABASE_URL, falling back to local preview:', err);
+    return null;
+  }
 }
 
 const nowIso = () => new Date().toISOString();

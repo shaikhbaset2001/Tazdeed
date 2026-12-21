@@ -8,9 +8,9 @@ import type {
   Student,
   TuitionPackage,
   UserRole,
-} from '../src/types/tazdeed';
-import { repo } from './repo';
-import { sanitizeExternalUrl, signSessionToken, verifySessionToken } from './store';
+} from '../src/types/tazdeed.js';
+import { repo } from './repo.js';
+import { sanitizeExternalUrl, signSessionToken, verifySessionToken } from './store.js';
 
 interface AuthedRequest extends Request {
   session?: Omit<AuthSession, 'token'>;
