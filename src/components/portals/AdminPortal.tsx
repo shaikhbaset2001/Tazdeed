@@ -32,6 +32,7 @@ import type {
 } from '../../types/tazdeed';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GoogleSignInButton } from '../GoogleSignInButton';
+import { AdminSetupHub } from './AdminSetupHub';
 
 interface AdminPortalProps {
   token: string;
@@ -67,7 +68,7 @@ export function AdminPortal({
   onRefreshBootstrap,
 }: AdminPortalProps) {
   const ui = getUiText(lang);
-  const [activeTab, setActiveTab] = useState<'overview' | 'cms' | 'people' | 'sync'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'cms' | 'people' | 'sync' | 'setup'>('overview');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -396,6 +397,23 @@ export function AdminPortal({
     });
   };
 
+  const requestSeedStarterCatalog = () => {
+    setConfirmState({
+      open: true,
+      title: 'প্রাথমিক ক্যাটালগ Supabase-এ যোগ করবেন?',
+      description:
+        'এটি আপনার খালি Supabase ডেটাবেজে Tazdeed-এর ৫টি প্রাথমিক কোর্স ট্র্যাক, ৪টি মাসিক টিউশন প্যাকেজ এবং ২ জন প্রতিষ্ঠাতা শিক্ষকের প্রোফাইল যোগ করবে (কোনো ডেমো শিক্ষার্থী বা পেমেন্ট যোগ হবে না)।',
+      confirmLabel: 'প্রাথমিক ক্যাটালগ যোগ করুন',
+      action: async () => {
+        const res = await tazdeedApi.seedStarterCatalog(token);
+        await Promise.all([onRefresh(), onRefreshBootstrap()]);
+        setNotice(
+          `প্রাথমিক ক্যাটালগ সংরক্ষিত হয়েছে (${res.courses} কোর্স · ${res.packages} প্যাকেজ · ${res.teachers} শিক্ষক)।`
+        );
+      },
+    });
+  };
+
   const activeMonthlyRevenue = state.students.reduce((sum, s) => sum + s.monthlyFeeUsd, 0);
   const pendingRequests = state.onboardingRequests.filter((r) => r.status !== 'enrolled');
 
@@ -467,6 +485,7 @@ export function AdminPortal({
             { id: 'cms', label: 'Course/Package Flows & 21-Lang CMS' },
             { id: 'people', label: 'Teachers & Family Linking' },
             { id: 'sync', label: 'Dual-DB Two-Way Sync & Calendar' },
+            { id: 'setup', label: 'One-Click Setup & বাংলা গাইড' },
           ] as const
         ).map((tab) => (
           <button
@@ -1260,6 +1279,16 @@ export function AdminPortal({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 5: One-Click Supabase SQL, Google Apps Script & Bangla Guide (Single Source of Truth) */}
+      {activeTab === 'setup' && (
+        <AdminSetupHub
+          dataSource={bootstrap.dataSource}
+          coursesCount={bootstrap.courses.length}
+          busy={busy}
+          onRequestSeedStarterCatalog={requestSeedStarterCatalog}
+        />
       )}
 
       {/* Mandatory User Confirmation Dialog for Workspace & Destructive Actions */}

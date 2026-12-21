@@ -28,7 +28,6 @@ import {
 } from './store.js';
 
 let supabaseClientCache: SupabaseClient | null | undefined = undefined;
-let seedChecked = false;
 
 function getClient(): SupabaseClient | null {
   if (supabaseClientCache === undefined) {
@@ -383,36 +382,10 @@ const fromSyncLogRow = (r: Record<string, unknown>): SyncLog => ({
   timestamp: String(r.timestamp || new Date().toISOString()),
 });
 
-/**
- * Idempotently seeds core public catalog (5 tracks, 4 packages, 2 founding mentors)
- * on first boot against a freshly created empty Supabase database.
- */
-async function ensureSupabaseSeeded(sb: SupabaseClient): Promise<void> {
-  if (seedChecked) return;
-  try {
-    const { count, error } = await sb
-      .from('courses')
-      .select('id', { count: 'exact', head: true });
-    if (error) {
-      console.warn('[Supabase seed check skipped]:', error.message);
-      return;
-    }
-    seedChecked = true;
-    if ((count ?? 0) === 0) {
-      await sb.from('courses').upsert(db.courses.map(toCourseRow));
-      await sb.from('packages').upsert(db.packages.map(toPackageRow));
-      await sb.from('teachers').upsert(db.teachers.map(toTeacherRow));
-    }
-  } catch (err) {
-    console.warn('[Supabase seed error]:', err);
-  }
-}
-
 async function fetchSnapshot(): Promise<AcademyDatabase> {
   const sb = getClient();
   if (!sb) return db;
   try {
-    await ensureSupabaseSeeded(sb);
 
     const [
       coursesRes,
@@ -806,5 +779,29 @@ export const repo = {
       return;
     }
     db.syncLogs.unshift(log);
+  },
+
+  async seedStarterCatalog(): Promise<{ courses: number; packages: number; teachers: number }> {
+    const sb = getClient();
+    if (!sb) {
+      return {
+        courses: db.courses.length,
+        packages: db.packages.length,
+        teachers: db.teachers.length,
+      };
+    }
+    const [cRes, pRes, tRes] = await Promise.all([
+      sb.from('courses').upsert(db.courses.map(toCourseRow)),
+      sb.from('packages').upsert(db.packages.map(toPackageRow)),
+      sb.from('teachers').upsert(db.teachers.map(toTeacherRow)),
+    ]);
+    if (cRes.error) throw new Error(cRes.error.message);
+    if (pRes.error) throw new Error(pRes.error.message);
+    if (tRes.error) throw new Error(tRes.error.message);
+    return {
+      courses: db.courses.length,
+      packages: db.packages.length,
+      teachers: db.teachers.length,
+    };
   },
 };

@@ -294,7 +294,7 @@ export function createApiApp(): Express {
       const record: OnboardingRequest = {
         id: makeId('req'),
         flowType,
-        courseId: course.id,
+        courseId: course?.id || courseId || '',
         packageId: pkg?.id,
         applicantRole,
         studentName,
@@ -318,7 +318,7 @@ export function createApiApp(): Express {
 
       await repo.upsertOnboardingRequest(record);
       const stripeUrl = sanitizeExternalUrl(
-        pkg?.flowConfig.stripePaymentLink ?? course.flowConfig.stripePaymentLink
+        pkg?.flowConfig.stripePaymentLink ?? course?.flowConfig.stripePaymentLink
       );
 
       res.status(201).json({
@@ -1050,6 +1050,15 @@ export function createApiApp(): Express {
       };
       await repo.insertSyncLog(log);
       res.status(201).json({ log });
+    })
+  );
+
+  app.post(
+    '/api/admin/seed-catalog',
+    requireAuth(['admin']),
+    asyncHandler(async (_req, res) => {
+      const counts = await repo.seedStarterCatalog();
+      res.status(201).json({ seeded: true, ...counts });
     })
   );
 

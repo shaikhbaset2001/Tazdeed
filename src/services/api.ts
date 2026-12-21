@@ -228,4 +228,11 @@ export const tazdeedApi = {
       spreadsheetId?: string;
     }
   ) => apiJson('/api/admin/sync/log', { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  seedStarterCatalog: (token: string) =>
+    apiJson<{ seeded: boolean; courses: number; packages: number; teachers: number }>(
+      '/api/admin/seed-catalog',
+      { method: 'POST' },
+      token
+    ),
 };
