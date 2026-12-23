@@ -145,7 +145,6 @@ export function AdminSecurityTab({
               {[
                 { key: 'TAZDEED_ADMIN_EMAIL', desc: 'Administrator sign-in email' },
                 { key: 'TAZDEED_ADMIN_PASSWORD', desc: 'Administrator sign-in password' },
-                { key: 'SESSION_SECRET', desc: '32+ char random token signing secret' },
               ].map((item) => (
                 <div key={item.key} className="px-3 py-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">

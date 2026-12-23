@@ -12,7 +12,7 @@ import type {
   TuitionPackage,
   UserRole,
 } from '../src/types/tazdeed.js';
-import { repo } from './repo.js';
+import { repo, type AcademyUploadFolder } from './repo.js';
 import {
   checkAuthLockout,
   clearAuthFailures,
@@ -81,7 +81,15 @@ function requireAuth(allowedRoles?: UserRole[]) {
 
 export function createApiApp(): Express {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  const defaultJsonParser = express.json({ limit: '2mb' });
+  const uploadJsonParser = express.json({ limit: '12mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/files/upload') {
+      uploadJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // ── Public Academy Endpoints ────────────────────────────────────────────────
   app.get(
@@ -1459,6 +1467,108 @@ export function createApiApp(): Express {
       };
       await repo.insertSyncLog(log);
       res.status(201).json({ log });
+    })
+  );
+
+  app.post(
+    '/api/admin/publish-public-cache',
+    requireAuth(['admin']),
+    asyncHandler(async (_req, res) => {
+      if (!repo.isSupabaseLive()) {
+        res.status(400).json({
+          error:
+            'Supabase Public Cache is not configured yet. Add SUPABASE_URL and SUPABASE_SECRET_KEY in Vercel Environment Variables first.',
+        });
+        return;
+      }
+      const published = await repo.syncPublicCatalogToSupabase();
+      res.json({ published });
+    })
+  );
+
+  app.post(
+    '/api/files/upload',
+    requireAuth(['admin', 'teacher', 'student', 'guardian']),
+    asyncHandler(async (req, res) => {
+      const folderKey = String(req.body?.folderKey || '').trim() as AcademyUploadFolder;
+      const validFolders: AcademyUploadFolder[] = [
+        'courses',
+        'teachers',
+        'branding',
+        'homework',
+        'reports',
+        'materials',
+      ];
+      if (!validFolders.includes(folderKey)) {
+        res.status(400).json({ error: 'Invalid target folder selected.' });
+        return;
+      }
+
+      const role = req.session!.role;
+      const isPublicFolder =
+        folderKey === 'courses' || folderKey === 'teachers' || folderKey === 'branding';
+      if (isPublicFolder && role !== 'admin') {
+        res.status(403).json({ error: 'Only admins can upload public media assets.' });
+        return;
+      }
+      if ((folderKey === 'reports' || folderKey === 'materials') && role !== 'admin' && role !== 'teacher') {
+        res.status(403).json({ error: 'Only teachers and admins can upload reports or class materials.' });
+        return;
+      }
+
+      const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
+      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : '';
+      const rawBase64 = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
+
+      const publicAllowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+      const privateAllowedMimes = new Set([
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'application/pdf',
+        'text/plain',
+        'audio/mpeg',
+        'audio/mp4',
+        'audio/wav',
+        'audio/webm',
+        'audio/ogg',
+      ]);
+
+      const allowedSet = isPublicFolder ? publicAllowedMimes : privateAllowedMimes;
+      if (!fileName || !allowedSet.has(mimeType)) {
+        res.status(400).json({
+          error: isPublicFolder
+            ? 'Public media must be a JPEG, PNG, WebP, or GIF image.'
+            : 'Unsupported file type. Allowed: PDF, image, text, or audio recording.',
+        });
+        return;
+      }
+
+      // Strip optional data URI prefix if caller passed one
+      const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/, '');
+      if (!cleanBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+        res.status(400).json({ error: 'Invalid base64 file content.' });
+        return;
+      }
+      const byteLength = Buffer.byteLength(cleanBase64, 'base64');
+      if (byteLength === 0 || byteLength > 8 * 1024 * 1024) {
+        res.status(400).json({ error: 'File size must be between 1 byte and 8 MB.' });
+        return;
+      }
+
+      try {
+        const result = await repo.uploadAcademyFile({
+          folderKey,
+          fileName,
+          mimeType,
+          base64Data: cleanBase64,
+        });
+        res.status(201).json(result);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'File upload failed.',
+        });
+      }
     })
   );
 

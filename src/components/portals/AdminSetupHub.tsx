@@ -18,7 +18,9 @@ import banglaSetupGuide from '../../../docs/SETUP_GUIDE_BN.md?raw';
 import { OFFICIAL_LOGO_URL, TazdeedLogo } from '../TazdeedLogo';
 
 interface AdminSetupHubProps {
-  dataSource: 'supabase' | 'local-preview';
+  dataSource: 'google-sheet-primary' | 'supabase-cache' | 'local-preview';
+  hasGoogleBackendConfig?: boolean;
+  hasSupabaseConfig?: boolean;
 }
 
 type SetupSubTab = 'guide' | 'supabase' | 'appscript' | 'brandkit';
@@ -31,29 +33,29 @@ interface ChecklistStep {
 
 const SETUP_CHECKLIST: ChecklistStep[] = [
   {
+    id: 'gas_deploy',
+    title: '১. Google Sheet Apps Script পেস্ট ও Web App ডিপ্লয়',
+    detail: 'Apps Script কোড পেস্ট → 1. Setup Backend Secret & Supabase → 2. Setup All 14 Tabs & Drive Folders → Deploy as Web App (Anyone)।',
+  },
+  {
     id: 'sql',
-    title: '১. Supabase SQL রান সম্পন্ন',
-    detail: 'Supabase SQL Editor-এ /supabase/schema.sql পেস্ট করে Run করা হয়েছে (১৩টি খালি টেবিল + RLS)।',
+    title: '২. Supabase Slim Public Cache SQL রান',
+    detail: 'Supabase SQL Editor-এ /supabase/schema.sql রান করা হয়েছে (মাত্র ৪টি পাবলিক টেবিল + tazdeed-media CDN বাকেট)।',
   },
   {
     id: 'vercel',
-    title: '২. Vercel Environment Variables সেট',
-    detail: 'SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY এবং SESSION_SECRET যোগ করে রি-ডিপ্লয় করা হয়েছে।',
+    title: '৩. Vercel-এ ৭টি সার্ভার ভ্যারিয়েবল সেট',
+    detail: 'APPS_SCRIPT_WEBAPP_URL, APPS_SCRIPT_SECRET, SUPABASE_URL, SUPABASE_SECRET_KEY, TAZDEED_ADMIN_EMAIL, TAZDEED_ADMIN_PASSWORD, STRIPE_SECRET_KEY।',
   },
   {
-    id: 'gas_paste',
-    title: '৩. Google Sheet-এ Apps Script পেস্ট',
-    detail: 'Extensions → Apps Script-এ কোড পেস্ট ও সেভ করে Sheet রিলোড দেওয়া হয়েছে।',
+    id: 'auto_publish',
+    title: '৪. Sheet এডিটে অটো-পাবলিশ ট্রিগার চালু',
+    detail: 'Tazdeed Sync → Auto-Sync Triggers → Enable Auto-Publish on Public Sheet Edit চালু করা হয়েছে।',
   },
   {
-    id: 'gas_keys',
-    title: '৪. Script Properties-এ Supabase কী সেট',
-    detail: 'Tazdeed Sync → 1. Setup Supabase Keys দিয়ে কী ও অ্যালার্ট ইমেইল নিরাপদে সেভ করা হয়েছে।',
-  },
-  {
-    id: 'gas_tabs',
-    title: '৫. ১২টি ট্যাব তৈরি ও প্রথম Smart Sync',
-    detail: '2. Create / Update All 12 Tabs ও 3. Smart Two-Way Sync চালিয়ে অটো-ট্রিগার চালু করা হয়েছে।',
+    id: 'daily_backup',
+    title: '৫. ডেইলি Drive ব্যাকআপ ও ট্রায়াল অ্যালার্ট চালু',
+    detail: 'Enable Daily Drive Backup + Trial Alerts (2 AM) চালু করা হয়েছে (Tazdeed Academy/Backups ফোল্ডারে অটো ব্যাকআপ)।',
   },
 ];
 
@@ -233,7 +235,11 @@ function renderInlineCodeAndBold(text: string) {
   });
 }
 
-export function AdminSetupHub({ dataSource }: AdminSetupHubProps) {
+export function AdminSetupHub({
+  dataSource,
+  hasGoogleBackendConfig,
+  hasSupabaseConfig,
+}: AdminSetupHubProps) {
   const [subTab, setSubTab] = useState<SetupSubTab>('guide');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<Record<string, boolean>>(loadSavedChecklist);
@@ -290,7 +296,12 @@ export function AdminSetupHub({ dataSource }: AdminSetupHubProps) {
               রেপোর মূল ফাইল থেকেই সরাসরি লোড হয়—ভবিষ্যতে স্কিমা, স্ক্রিপ্ট বা গাইড আপডেট করলে এখানকার কপি বাটন স্বয়ংক্রিয়ভাবে আপডেট থাকবে।
             </p>
             <p className="text-xs text-[#5C4033] font-mono tabular-nums pt-1">
-              {dataSource === 'supabase' ? 'Supabase Live' : 'Local Store'} · v1.2.0 · 13 Empty Tables + RLS · 12 Persian Indigo Sheet Tabs
+              {hasGoogleBackendConfig || dataSource === 'google-sheet-primary'
+                ? 'Google Sheet + Drive Live'
+                : hasSupabaseConfig || dataSource === 'supabase-cache'
+                  ? 'Supabase Public Cache'
+                  : 'Local Preview'}{' '}
+              · v2.0.0 · 14 Master Sheet Tabs + Drive · 4-Table Supabase Public Cache
             </p>
           </div>
 
@@ -439,10 +450,10 @@ export function AdminSetupHub({ dataSource }: AdminSetupHubProps) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[#475569] space-y-0.5">
                 <p className="font-semibold text-[#1E1B4B]">
-                  Supabase One-Click SQL (১৩টি খালি টেবিল · RLS · অটো updated_at ট্রিগার)
+                  Supabase Slim Public Cache SQL v2.0.0 (মাত্র ৪টি পাবলিক টেবিল + tazdeed-media CDN বাকেট + RLS)
                 </p>
                 <p>
-                  Supabase Dashboard → SQL Editor → New query → পেস্ট করে Run করুন। কোনো ডেমো ডেটা নেই এবং বারবার রান করা নিরাপদ।
+                  Supabase Dashboard → SQL Editor → New query → পেস্ট করে Run করুন। কোনো প্রাইভেট স্টুডেন্ট, পেমেন্ট বা পাসওয়ার্ড টেবিল এখানে তৈরি হয় না।
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -487,10 +498,10 @@ export function AdminSetupHub({ dataSource }: AdminSetupHubProps) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[#475569] space-y-0.5">
                 <p className="font-semibold text-[#1E1B4B]">
-                  Google Apps Script v1.2.0 (Persian Indigo হেডার · ১২ ট্যাব · updated_at স্মার্ট সিংক · Drive ব্যাকআপ · ইমেইল অ্যালার্ট)
+                  Google Apps Script Main Backend v2.0.0 (Web App API · ১৪টি মাস্টার ট্যাব · Google Drive ফোল্ডার · Sheet এডিটে অটো Supabase পাবলিশ)
                 </p>
                 <p>
-                  Google Sheet → Extensions → Apps Script-এ পুরো কোড পেস্ট করে Save করুন। কীগুলো কোডে নয়, Script Properties-এ সেভ হবে।
+                  Google Sheet → Extensions → Apps Script-এ পুরো কোড পেস্ট করে Save করুন এবং Web App হিসেবে Deploy করুন। সব কী Script Properties-এ সুরক্ষিত থাকবে।
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

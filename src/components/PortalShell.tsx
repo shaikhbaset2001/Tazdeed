@@ -606,7 +606,13 @@ export function PortalShell({
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[11px] text-[#5C4033] font-mono hidden sm:inline">
-              {bootstrap.dataSource === 'supabase' ? 'Supabase Live' : 'Local Store'}
+              {bootstrap.dataSource === 'google-sheet-primary'
+                ? bootstrap.hasSupabaseConfig
+                  ? 'Sheet + Drive · Supabase Cache'
+                  : 'Google Sheet + Drive'
+                : bootstrap.dataSource === 'supabase-cache'
+                  ? 'Supabase Public Cache'
+                  : 'Local Preview'}
             </span>
             <button
               type="button"

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AcademyBootstrapPayload,
@@ -19,6 +20,7 @@ import type {
   Teacher,
   TuitionPackage,
 } from '../src/types/tazdeed.js';
+import { appsScriptClient, type AppsScriptSnapshotRaw } from './appsScriptClient.js';
 import {
   db,
   defaultSiteSettings,
@@ -37,41 +39,44 @@ import {
   type UserCredentialRecord,
 } from './store.js';
 
-let supabaseClientCache: SupabaseClient | null | undefined = undefined;
+/**
+ * =============================================================================
+ * Tazdeed Dual-Tier Repository Architecture (v2.0.0)
+ *
+ *  1. MAIN BACKEND (100% Source of Truth) = Google Sheet + Google Drive
+ *     via Apps Script Web App (`appsScriptClient`).
+ *     Holds ALL 14 tabs (4 Public Master + 10 Private Operational) & ALL files.
+ *
+ *  2. FAST PUBLIC CACHE = Supabase (Optional Global Read & CDN Layer).
+ *     Holds ONLY 4 public tables (`courses`, `packages`, `teachers`,
+ *     `public_site_settings`) + 1 public media bucket (`tazdeed-media`).
+ *     ZERO private student, guardian, payment, homework, report, or password
+ *     records ever touch Supabase!
+ * =============================================================================
+ */
 
-function getClient(): SupabaseClient | null {
-  if (supabaseClientCache === undefined) {
-    supabaseClientCache = getSupabaseClient();
+const PUBLIC_MEDIA_BUCKET = 'tazdeed-media';
+
+export type AcademyUploadFolder =
+  | 'courses'
+  | 'teachers'
+  | 'branding'
+  | 'homework'
+  | 'reports'
+  | 'materials';
+
+const PUBLIC_UPLOAD_FOLDERS = new Set<AcademyUploadFolder>(['courses', 'teachers', 'branding']);
+
+let supabaseCacheClient: SupabaseClient | null | undefined = undefined;
+
+function getSupabasePublicCache(): SupabaseClient | null {
+  if (supabaseCacheClient === undefined) {
+    supabaseCacheClient = getSupabaseClient();
   }
-  return supabaseClientCache;
+  return supabaseCacheClient;
 }
 
-async function readFallbackCredMap(sb: SupabaseClient): Promise<Record<string, UserCredentialRecord>> {
-  try {
-    const { data, error } = await sb
-      .from('app_settings')
-      .select('value_json')
-      .eq('key', 'user_credentials_fallback')
-      .maybeSingle();
-    if (error || !data?.value_json || typeof data.value_json !== 'object') return {};
-    return data.value_json as Record<string, UserCredentialRecord>;
-  } catch {
-    return {};
-  }
-}
-
-async function writeFallbackCredMap(
-  sb: SupabaseClient,
-  map: Record<string, UserCredentialRecord>
-): Promise<void> {
-  await sb.from('app_settings').upsert({
-    key: 'user_credentials_fallback',
-    value_json: map,
-    updated_at: new Date().toISOString(),
-  });
-}
-
-// ── Row Mappers (Supabase snake_case <-> App camelCase) ───────────────────────
+// ── Row Mappers (Google Sheet & Supabase snake_case <-> App camelCase) ────────
 const toCourseRow = (c: Course) => ({
   id: c.id,
   slug: c.slug,
@@ -225,6 +230,7 @@ const toLinkRow = (l: GuardianStudentLink) => ({
   relationship: l.relationship,
   linked_by: l.linkedBy,
   created_at: l.createdAt,
+  updated_at: l.createdAt,
 });
 
 const fromLinkRow = (r: Record<string, unknown>): GuardianStudentLink => ({
@@ -401,6 +407,7 @@ const toSyncLogRow = (l: SyncLog) => ({
   status: l.status,
   spreadsheet_id: l.spreadsheetId ?? null,
   timestamp: l.timestamp,
+  updated_at: l.timestamp,
 });
 
 const fromSyncLogRow = (r: Record<string, unknown>): SyncLog => ({
@@ -413,74 +420,181 @@ const fromSyncLogRow = (r: Record<string, unknown>): SyncLog => ({
   timestamp: String(r.timestamp || new Date().toISOString()),
 });
 
-async function fetchSnapshot(): Promise<AcademyDatabase> {
-  const sb = getClient();
-  if (!sb) return db;
-  try {
+// ── Snapshot & Public Cache Helpers ───────────────────────────────────────────
+function mapAppsScriptSnapshot(raw: AppsScriptSnapshotRaw): AcademyDatabase {
+  return {
+    courses: (raw.courses || []).map(fromCourseRow).sort((a, b) => a.order - b.order),
+    packages: (raw.packages || [])
+      .map(fromPackageRow)
+      .sort((a, b) => a.monthlyFeeUsd - b.monthlyFeeUsd),
+    teachers: (raw.teachers || []).map(fromTeacherRow),
+    students: (raw.students || []).map(fromStudentRow),
+    guardians: (raw.guardians || []).map(fromGuardianRow),
+    links: (raw.links || []).map(fromLinkRow),
+    onboardingRequests: (raw.onboardingRequests || []).map(fromOnboardingRow),
+    sessions: (raw.sessions || []).map(fromSessionRow),
+    homework: (raw.homework || []).map(fromHomeworkRow),
+    reports: (raw.reports || []).map(fromReportRow),
+    payments: (raw.payments || []).map(fromPaymentRow),
+    syncLogs: (raw.syncLogs || []).map(fromSyncLogRow).slice(0, 50),
+  };
+}
 
-    const [
-      coursesRes,
-      packagesRes,
-      teachersRes,
-      studentsRes,
-      guardiansRes,
-      linksRes,
-      requestsRes,
-      sessionsRes,
-      homeworkRes,
-      reportsRes,
-      paymentsRes,
-      syncLogsRes,
-    ] = await Promise.all([
+interface PublicCatalogBundle {
+  courses: Course[];
+  packages: TuitionPackage[];
+  teachers: Teacher[];
+  siteSettings: SiteSettings;
+  hasAnyData: boolean;
+}
+
+/**
+ * Reads ONLY the 4 slim public cache tables from Supabase (never any private data).
+ */
+async function readPublicCatalogFromSupabaseCache(
+  sb: SupabaseClient
+): Promise<PublicCatalogBundle | null> {
+  try {
+    const [coursesRes, packagesRes, teachersRes, settingsRes] = await Promise.all([
       sb.from('courses').select('*').order('sort_order', { ascending: true }),
       sb.from('packages').select('*').order('monthly_fee_usd', { ascending: true }),
       sb.from('teachers').select('*'),
-      sb.from('students').select('*').order('updated_at', { ascending: false }),
-      sb.from('guardians').select('*').order('updated_at', { ascending: false }),
-      sb.from('guardian_student_links').select('*'),
-      sb.from('onboarding_requests').select('*').order('created_at', { ascending: false }),
-      sb.from('class_sessions').select('*').order('scheduled_start_utc', { ascending: true }),
-      sb.from('homework_tasks').select('*').order('updated_at', { ascending: false }),
-      sb.from('progress_reports').select('*').order('published_at', { ascending: false }),
-      sb.from('payments').select('*').order('updated_at', { ascending: false }),
-      sb.from('sync_logs').select('*').order('timestamp', { ascending: false }).limit(50),
+      sb.from('public_site_settings').select('value_json').eq('key', 'site_settings').maybeSingle(),
     ]);
 
     if (coursesRes.error || packagesRes.error || teachersRes.error) {
       console.warn(
-        '[Supabase read fallback to local preview]:',
+        '[Supabase Public Cache read warning]:',
         coursesRes.error?.message || packagesRes.error?.message || teachersRes.error?.message
       );
-      return db;
+      return null;
     }
 
-    return {
-      courses: (coursesRes.data || []).map((r) => fromCourseRow(r as Record<string, unknown>)),
-      packages: (packagesRes.data || []).map((r) => fromPackageRow(r as Record<string, unknown>)),
-      teachers: (teachersRes.data || []).map((r) => fromTeacherRow(r as Record<string, unknown>)),
-      students: (studentsRes.data || []).map((r) => fromStudentRow(r as Record<string, unknown>)),
-      guardians: (guardiansRes.data || []).map((r) => fromGuardianRow(r as Record<string, unknown>)),
-      links: (linksRes.data || []).map((r) => fromLinkRow(r as Record<string, unknown>)),
-      onboardingRequests: (requestsRes.data || []).map((r) =>
-        fromOnboardingRow(r as Record<string, unknown>)
-      ),
-      sessions: (sessionsRes.data || []).map((r) => fromSessionRow(r as Record<string, unknown>)),
-      homework: (homeworkRes.data || []).map((r) => fromHomeworkRow(r as Record<string, unknown>)),
-      reports: (reportsRes.data || []).map((r) => fromReportRow(r as Record<string, unknown>)),
-      payments: (paymentsRes.data || []).map((r) => fromPaymentRow(r as Record<string, unknown>)),
-      syncLogs: (syncLogsRes.data || []).map((r) => fromSyncLogRow(r as Record<string, unknown>)),
+    const courses = (coursesRes.data || []).map((r) => fromCourseRow(r as Record<string, unknown>));
+    const packages = (packagesRes.data || []).map((r) =>
+      fromPackageRow(r as Record<string, unknown>)
+    );
+    const teachers = (teachersRes.data || []).map((r) =>
+      fromTeacherRow(r as Record<string, unknown>)
+    );
+    const rawSettings =
+      !settingsRes.error && settingsRes.data?.value_json
+        ? (settingsRes.data.value_json as Partial<SiteSettings>)
+        : null;
+    const siteSettings: SiteSettings = {
+      ...defaultSiteSettings(),
+      ...(rawSettings || {}),
     };
+
+    const hasAnyData =
+      courses.length > 0 || packages.length > 0 || teachers.length > 0 || Boolean(rawSettings);
+
+    return { courses, packages, teachers, siteSettings, hasAnyData };
   } catch (err) {
-    console.warn('[Supabase fetchSnapshot exception, falling back to local preview]:', err);
-    return db;
+    console.warn('[Supabase Public Cache exception]:', err);
+    return null;
   }
 }
 
+/**
+ * Mirrors authoritative public catalog from Google Sheet (or local store) into
+ * the 4-table Supabase Fast Public Cache (upserts current + prunes deleted IDs).
+ */
+async function mirrorPublicCatalogToSupabaseCache(
+  sb: SupabaseClient,
+  catalog: {
+    courses: Course[];
+    packages: TuitionPackage[];
+    teachers: Teacher[];
+    siteSettings?: SiteSettings | null;
+  }
+): Promise<{ courses: number; packages: number; teachers: number; siteSettingsSynced: boolean }> {
+  const syncListTable = async <T extends { id: string }>(
+    table: 'courses' | 'packages' | 'teachers',
+    items: T[],
+    mapper: (item: T) => Record<string, unknown>
+  ) => {
+    if (items.length > 0) {
+      const { error } = await sb.from(table).upsert(items.map(mapper));
+      if (error) throw new Error(`Supabase cache ${table} upsert: ${error.message}`);
+    }
+    const { data: existingIds, error: idErr } = await sb.from(table).select('id');
+    if (!idErr && Array.isArray(existingIds)) {
+      const activeSet = new Set(items.map((x) => x.id));
+      const staleIds = existingIds
+        .map((r) => String(r.id))
+        .filter((id) => !activeSet.has(id));
+      if (staleIds.length > 0) {
+        await sb.from(table).delete().in('id', staleIds);
+      }
+    }
+    return items.length;
+  };
+
+  const coursesCount = await syncListTable('courses', catalog.courses, toCourseRow);
+  const packagesCount = await syncListTable('packages', catalog.packages, toPackageRow);
+  const teachersCount = await syncListTable('teachers', catalog.teachers, toTeacherRow);
+
+  let siteSettingsSynced = false;
+  if (catalog.siteSettings) {
+    const { error } = await sb.from('public_site_settings').upsert({
+      key: 'site_settings',
+      value_json: catalog.siteSettings,
+      updated_at: catalog.siteSettings.updatedAt || new Date().toISOString(),
+    });
+    if (error) throw new Error(`Supabase cache public_site_settings upsert: ${error.message}`);
+    siteSettingsSynced = true;
+  }
+
+  return {
+    courses: coursesCount,
+    packages: packagesCount,
+    teachers: teachersCount,
+    siteSettingsSynced,
+  };
+}
+
+/**
+ * Fetches full operational snapshot from the Main Backend (Google Sheet via Apps Script).
+ * When Google Sheet is not configured yet (local preview), merges Supabase public cache
+ * (if present) with the in-memory private store `db`.
+ */
+async function fetchSnapshot(): Promise<AcademyDatabase> {
+  if (appsScriptClient.isConfigured()) {
+    try {
+      const raw = await appsScriptClient.getSnapshot();
+      return mapAppsScriptSnapshot(raw);
+    } catch (err) {
+      console.warn('[Google Sheet Main Backend read warning, using local fallback]:', err);
+      return db;
+    }
+  }
+
+  const sb = getSupabasePublicCache();
+  if (sb) {
+    const pub = await readPublicCatalogFromSupabaseCache(sb);
+    if (pub && pub.hasAnyData) {
+      return {
+        ...db,
+        courses: pub.courses,
+        packages: pub.packages,
+        teachers: pub.teachers,
+      };
+    }
+  }
+  return db;
+}
+
 export const repo = {
-  isSupabaseLive(): boolean {
-    return Boolean(getClient());
+  isGoogleBackendLive(): boolean {
+    return appsScriptClient.isConfigured();
   },
 
+  isSupabaseLive(): boolean {
+    return Boolean(getSupabasePublicCache());
+  },
+
+  // ── User Credentials (100% Private in Google Sheet `User_Credentials` Tab) ──
   async setUserPassword(params: {
     role: PortalRole;
     actorId: string;
@@ -496,6 +610,21 @@ export const repo = {
     const { salt, hash } = hashSecret(cleanPassword);
     const now = new Date().toISOString();
     const id = `${params.role}:${params.actorId}`;
+
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertCredential({
+        id,
+        role: params.role,
+        actor_id: params.actorId,
+        email: normalizedEmail,
+        password_salt: salt,
+        password_hash: hash,
+        must_change_password: Boolean(params.mustChangePassword),
+        updated_at: now,
+      });
+      return;
+    }
+
     const record: UserCredentialRecord = {
       id,
       role: params.role,
@@ -506,37 +635,7 @@ export const repo = {
       mustChangePassword: Boolean(params.mustChangePassword),
       updatedAt: now,
     };
-
-    const sb = getClient();
-    if (!sb) {
-      setLocalUserCredential(record);
-      return;
-    }
-
-    try {
-      const { error } = await sb.from('user_credentials').upsert(
-        {
-          id,
-          role: params.role,
-          actor_id: params.actorId,
-          email: normalizedEmail,
-          password_salt: salt,
-          password_hash: hash,
-          must_change_password: Boolean(params.mustChangePassword),
-          updated_at: now,
-        },
-        { onConflict: 'role,actor_id' }
-      );
-      if (!error) return;
-      // Graceful fallback to app_settings if user_credentials table hasn't been created yet
-      const map = await readFallbackCredMap(sb);
-      map[id] = record;
-      await writeFallbackCredMap(sb, map);
-    } catch {
-      const map = await readFallbackCredMap(sb);
-      map[id] = record;
-      await writeFallbackCredMap(sb, map);
-    }
+    setLocalUserCredential(record);
   },
 
   async verifyUserPassword(
@@ -548,51 +647,23 @@ export const repo = {
     const cleanPass = password.trim();
     if (!normEmail || !cleanPass) return { ok: false };
 
-    const sb = getClient();
-    if (!sb) {
-      const rec = getLocalUserCredentialByEmail(role, normEmail);
-      if (!rec) return { ok: false };
-      if (!verifySecret(cleanPass, rec.salt, rec.hash)) return { ok: false };
-      return { ok: true, actorId: rec.actorId, mustChangePassword: rec.mustChangePassword };
-    }
-
-    try {
-      const { data, error } = await sb
-        .from('user_credentials')
-        .select('actor_id, password_salt, password_hash, must_change_password')
-        .eq('role', role)
-        .eq('email', normEmail)
-        .maybeSingle();
-      if (!error) {
-        if (data && data.password_salt && data.password_hash) {
-          const ok = verifySecret(cleanPass, String(data.password_salt), String(data.password_hash));
-          if (ok) {
-            return {
-              ok: true,
-              actorId: String(data.actor_id),
-              mustChangePassword: Boolean(data.must_change_password),
-            };
-          }
-          return { ok: false };
-        }
-        // Check fallback map in case credentials were stored before running v1.3.0 migration
-        const map = await readFallbackCredMap(sb);
-        const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
-        if (fb && verifySecret(cleanPass, fb.salt, fb.hash)) {
-          return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
-        }
+    if (appsScriptClient.isConfigured()) {
+      const row = await appsScriptClient.getCredentialByEmail(role, normEmail);
+      if (!row || !row.password_salt || !row.password_hash) return { ok: false };
+      if (!verifySecret(cleanPass, String(row.password_salt), String(row.password_hash))) {
         return { ok: false };
       }
-      const map = await readFallbackCredMap(sb);
-      const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
-      if (!fb || !verifySecret(cleanPass, fb.salt, fb.hash)) return { ok: false };
-      return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
-    } catch {
-      const map = await readFallbackCredMap(sb);
-      const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
-      if (!fb || !verifySecret(cleanPass, fb.salt, fb.hash)) return { ok: false };
-      return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
+      return {
+        ok: true,
+        actorId: String(row.actor_id),
+        mustChangePassword: Boolean(row.must_change_password),
+      };
     }
+
+    const rec = getLocalUserCredentialByEmail(role, normEmail);
+    if (!rec) return { ok: false };
+    if (!verifySecret(cleanPass, rec.salt, rec.hash)) return { ok: false };
+    return { ok: true, actorId: rec.actorId, mustChangePassword: rec.mustChangePassword };
   },
 
   async verifyUserPasswordByActor(
@@ -602,149 +673,110 @@ export const repo = {
   ): Promise<boolean> {
     const cleanPass = password.trim();
     if (!cleanPass) return false;
-    const id = `${role}:${actorId}`;
 
-    const sb = getClient();
-    if (!sb) {
-      const rec = getLocalUserCredentialByActor(role, actorId);
-      if (!rec) return false;
-      return verifySecret(cleanPass, rec.salt, rec.hash);
+    if (appsScriptClient.isConfigured()) {
+      const row = await appsScriptClient.getCredentialByActor(role, actorId);
+      if (!row || !row.password_salt || !row.password_hash) return false;
+      return verifySecret(cleanPass, String(row.password_salt), String(row.password_hash));
     }
 
-    try {
-      const { data, error } = await sb
-        .from('user_credentials')
-        .select('password_salt, password_hash')
-        .eq('role', role)
-        .eq('actor_id', actorId)
-        .maybeSingle();
-      if (!error && data?.password_salt && data?.password_hash) {
-        return verifySecret(cleanPass, String(data.password_salt), String(data.password_hash));
-      }
-      const map = await readFallbackCredMap(sb);
-      const fb = map[id];
-      if (!fb) return false;
-      return verifySecret(cleanPass, fb.salt, fb.hash);
-    } catch {
-      const map = await readFallbackCredMap(sb);
-      const fb = map[id];
-      if (!fb) return false;
-      return verifySecret(cleanPass, fb.salt, fb.hash);
-    }
+    const rec = getLocalUserCredentialByActor(role, actorId);
+    if (!rec) return false;
+    return verifySecret(cleanPass, rec.salt, rec.hash);
   },
 
-  async syncUserCredentialEmail(role: PortalRole, actorId: string, newEmail: string): Promise<void> {
+  async syncUserCredentialEmail(
+    role: PortalRole,
+    actorId: string,
+    newEmail: string
+  ): Promise<void> {
     const normEmail = newEmail.trim().toLowerCase();
-    const id = `${role}:${actorId}`;
-    const sb = getClient();
-    if (!sb) {
-      const existing = getLocalUserCredentialByActor(role, actorId);
-      if (existing) {
-        setLocalUserCredential({ ...existing, email: normEmail, updatedAt: new Date().toISOString() });
+    if (appsScriptClient.isConfigured()) {
+      try {
+        await appsScriptClient.syncCredentialEmail(role, actorId, normEmail);
+      } catch {
+        // Non-fatal
       }
       return;
     }
-    try {
-      await sb
-        .from('user_credentials')
-        .update({ email: normEmail, updated_at: new Date().toISOString() })
-        .eq('role', role)
-        .eq('actor_id', actorId);
-      const map = await readFallbackCredMap(sb);
-      if (map[id]) {
-        map[id] = { ...map[id], email: normEmail, updatedAt: new Date().toISOString() };
-        await writeFallbackCredMap(sb, map);
-      }
-    } catch {
-      // Non-fatal
+    const existing = getLocalUserCredentialByActor(role, actorId);
+    if (existing) {
+      setLocalUserCredential({
+        ...existing,
+        email: normEmail,
+        updatedAt: new Date().toISOString(),
+      });
     }
   },
 
   async deleteUserCredential(role: PortalRole, actorId: string): Promise<void> {
-    const id = `${role}:${actorId}`;
-    const sb = getClient();
-    if (!sb) {
-      deleteLocalUserCredential(role, actorId);
+    if (appsScriptClient.isConfigured()) {
+      try {
+        await appsScriptClient.deleteCredential(role, actorId);
+      } catch {
+        // Non-fatal
+      }
       return;
     }
-    try {
-      await sb.from('user_credentials').delete().eq('role', role).eq('actor_id', actorId);
-      const map = await readFallbackCredMap(sb);
-      if (map[id]) {
-        delete map[id];
-        await writeFallbackCredMap(sb, map);
-      }
-    } catch {
-      // Non-fatal
-    }
+    deleteLocalUserCredential(role, actorId);
   },
 
   async listCredentialStatus(): Promise<CredentialStatusItem[]> {
-    const sb = getClient();
-    if (!sb) {
-      return listLocalUserCredentials().map((r) => ({
-        role: r.role,
-        actorId: r.actorId,
-        hasPassword: true,
-        updatedAt: r.updatedAt,
-      }));
-    }
-    const merged = new Map<string, CredentialStatusItem>();
-    try {
-      const { data, error } = await sb
-        .from('user_credentials')
-        .select('role, actor_id, updated_at');
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
-          const role = row.role as PortalRole;
-          const actorId = String(row.actor_id);
-          merged.set(`${role}:${actorId}`, {
-            role,
-            actorId,
-            hasPassword: true,
-            updatedAt: String(row.updated_at || new Date().toISOString()),
-          });
-        }
+    if (appsScriptClient.isConfigured()) {
+      try {
+        const rows = await appsScriptClient.listCredentials();
+        return (rows || []).map((r) => ({
+          role: r.role,
+          actorId: String(r.actorId),
+          hasPassword: Boolean(r.hasPassword),
+          updatedAt: String(r.updatedAt || new Date().toISOString()),
+        }));
+      } catch (err) {
+        console.warn('[Google Sheet listCredentials warning]:', err);
+        return [];
       }
-    } catch {
-      // Ignore if table not yet migrated
     }
-    try {
-      const map = await readFallbackCredMap(sb);
-      for (const rec of Object.values(map)) {
-        const key = `${rec.role}:${rec.actorId}`;
-        if (!merged.has(key)) {
-          merged.set(key, {
-            role: rec.role,
-            actorId: rec.actorId,
-            hasPassword: true,
-            updatedAt: rec.updatedAt,
-          });
-        }
-      }
-    } catch {
-      // Ignore
-    }
-    return Array.from(merged.values());
+    return listLocalUserCredentials().map((r) => ({
+      role: r.role,
+      actorId: r.actorId,
+      hasPassword: true,
+      updatedAt: r.updatedAt,
+    }));
   },
 
+  // ── Public Site Settings (Google Sheet Master + Supabase Fast Public Cache) ─
   async getSiteSettings(): Promise<SiteSettings> {
-    const sb = getClient();
-    if (!sb) return localSiteSettings;
-    try {
-      const { data, error } = await sb
-        .from('app_settings')
-        .select('value_json')
-        .eq('key', 'site_settings')
-        .maybeSingle();
-      if (error || !data?.value_json) return defaultSiteSettings();
-      return {
-        ...defaultSiteSettings(),
-        ...(data.value_json as Partial<SiteSettings>),
-      };
-    } catch {
-      return defaultSiteSettings();
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { data, error } = await sb
+          .from('public_site_settings')
+          .select('value_json')
+          .eq('key', 'site_settings')
+          .maybeSingle();
+        if (!error && data?.value_json) {
+          return {
+            ...defaultSiteSettings(),
+            ...(data.value_json as Partial<SiteSettings>),
+          };
+        }
+      } catch {
+        // Fall through to Main Backend
+      }
     }
+
+    if (appsScriptClient.isConfigured()) {
+      try {
+        const cat = await appsScriptClient.getPublicCatalog();
+        if (cat.siteSettings) {
+          return { ...defaultSiteSettings(), ...cat.siteSettings };
+        }
+      } catch {
+        // Fall through to default
+      }
+    }
+
+    return localSiteSettings;
   },
 
   async saveSiteSettings(next: SiteSettings): Promise<SiteSettings> {
@@ -754,17 +786,29 @@ export const repo = {
       brandName: (next.brandName || 'Tazdeed').trim() || 'Tazdeed',
       updatedAt: new Date().toISOString(),
     };
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('app_settings').upsert({
-        key: 'site_settings',
-        value_json: saved,
-        updated_at: saved.updatedAt,
-      });
-      if (error) throw new Error(error.message);
-      return saved;
+
+    // 1. Master Save -> Google Sheet (or local store in preview)
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.saveSiteSettings(saved);
+    } else {
+      setLocalSiteSettings(saved);
     }
-    setLocalSiteSettings(saved);
+
+    // 2. Instant Mirror -> Supabase Fast Public Cache
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('public_site_settings').upsert({
+          key: 'site_settings',
+          value_json: saved,
+          updated_at: saved.updatedAt,
+        });
+        if (error) console.warn('[Supabase Public Cache site_settings warning]:', error.message);
+      } catch (err) {
+        console.warn('[Supabase Public Cache site_settings exception]:', err);
+      }
+    }
+
     return saved;
   },
 
@@ -772,20 +816,94 @@ export const repo = {
     return fetchSnapshot();
   },
 
+  // ── Public Homepage Bootstrap (Fastest Path: Supabase Cache -> Sheet Master) ─
   async getBootstrap(): Promise<AcademyBootstrapPayload> {
-    const [snap, siteSettings] = await Promise.all([fetchSnapshot(), this.getSiteSettings()]);
     const adminReady = isAdminEnvConfigured();
+    const hasGoogleBackend = appsScriptClient.isConfigured();
+    const sb = getSupabasePublicCache();
+    const hasSupabase = Boolean(sb);
+
+    const dataSource: AcademyBootstrapPayload['dataSource'] = hasGoogleBackend
+      ? 'google-sheet-primary'
+      : hasSupabase
+        ? 'supabase-cache'
+        : 'local-preview';
+
+    // Fast Path 1: Read Public Catalog from Supabase Global Edge Cache
+    if (sb) {
+      const cached = await readPublicCatalogFromSupabaseCache(sb);
+      if (cached && (cached.hasAnyData || !hasGoogleBackend)) {
+        return {
+          dataSource,
+          hasGoogleBackendConfig: hasGoogleBackend,
+          hasSupabaseConfig: hasSupabase,
+          hasStripeConfig: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
+          hasAdminPasscodeEnv: adminReady,
+          isAdminClaimed: adminReady,
+          defaultSpreadsheetId: '',
+          siteSettings: cached.siteSettings,
+          courses: [...cached.courses].sort((a, b) => a.order - b.order),
+          packages: cached.packages,
+          teachers: cached.teachers,
+        };
+      }
+    }
+
+    // Path 2: Read Public Catalog directly from Google Sheet Main Backend (and warm cache)
+    if (hasGoogleBackend) {
+      try {
+        const raw = await appsScriptClient.getPublicCatalog();
+        const courses = (raw.courses || []).map(fromCourseRow).sort((a, b) => a.order - b.order);
+        const packages = (raw.packages || [])
+          .map(fromPackageRow)
+          .sort((a, b) => a.monthlyFeeUsd - b.monthlyFeeUsd);
+        const teachers = (raw.teachers || []).map(fromTeacherRow);
+        const siteSettings: SiteSettings = {
+          ...defaultSiteSettings(),
+          ...(raw.siteSettings || {}),
+        };
+
+        // Opportunistically warm Supabase Fast Public Cache if configured
+        if (sb && (courses.length || packages.length || teachers.length || raw.siteSettings)) {
+          mirrorPublicCatalogToSupabaseCache(sb, {
+            courses,
+            packages,
+            teachers,
+            siteSettings: raw.siteSettings ? siteSettings : null,
+          }).catch((err) => console.warn('[Supabase Public Cache warm-up warning]:', err));
+        }
+
+        return {
+          dataSource,
+          hasGoogleBackendConfig: true,
+          hasSupabaseConfig: hasSupabase,
+          hasStripeConfig: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
+          hasAdminPasscodeEnv: adminReady,
+          isAdminClaimed: adminReady,
+          defaultSpreadsheetId: '',
+          siteSettings,
+          courses,
+          packages,
+          teachers,
+        };
+      } catch (err) {
+        console.warn('[Google Sheet getPublicCatalog warning]:', err);
+      }
+    }
+
+    // Path 3: Local Clean-Slate Preview Fallback
     return {
-      dataSource: getClient() ? 'supabase' : 'local-preview',
-      hasSupabaseConfig: Boolean(getClient()),
+      dataSource,
+      hasGoogleBackendConfig: hasGoogleBackend,
+      hasSupabaseConfig: hasSupabase,
       hasStripeConfig: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
       hasAdminPasscodeEnv: adminReady,
       isAdminClaimed: adminReady,
-      defaultSpreadsheetId: process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim() || '',
-      siteSettings,
-      courses: [...snap.courses].sort((a, b) => a.order - b.order),
-      packages: snap.packages,
-      teachers: snap.teachers,
+      defaultSpreadsheetId: '',
+      siteSettings: localSiteSettings,
+      courses: [...db.courses].sort((a, b) => a.order - b.order),
+      packages: db.packages,
+      teachers: db.teachers,
     };
   },
 
@@ -863,7 +981,9 @@ export const repo = {
       : snap.teachers;
     const booked = new Set<string>();
     for (const s of snap.sessions) {
-      if (s.status !== 'cancelled') booked.add(`${s.teacherId}|${s.scheduledStartUtc.slice(0, 13)}`);
+      if (s.status !== 'cancelled') {
+        booked.add(`${s.teacherId}|${s.scheduledStartUtc.slice(0, 13)}`);
+      }
     }
     for (const r of snap.onboardingRequests) {
       if (r.requestedSlotUtc && r.status !== 'enrolled') {
@@ -895,47 +1015,149 @@ export const repo = {
     return results.slice(0, 28);
   },
 
+  // ── Public Catalog CRUD (Google Sheet Master FIRST -> Instant Supabase Cache) ─
   async upsertCourse(course: Course): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('courses').upsert(toCourseRow(course));
-      if (error) throw new Error(error.message);
-      return;
+    const row = toCourseRow(course);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('courses', row);
+    } else {
+      const idx = db.courses.findIndex((c) => c.id === course.id);
+      if (idx >= 0) db.courses[idx] = course;
+      else db.courses.push(course);
     }
-    const idx = db.courses.findIndex((c) => c.id === course.id);
-    if (idx >= 0) db.courses[idx] = course;
-    else db.courses.push(course);
+
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('courses').upsert(row);
+        if (error) console.warn('[Supabase Public Cache upsertCourse warning]:', error.message);
+      } catch (err) {
+        console.warn('[Supabase Public Cache upsertCourse exception]:', err);
+      }
+    }
+  },
+
+  async deleteCourse(courseId: string): Promise<boolean> {
+    let deleted = false;
+    if (appsScriptClient.isConfigured()) {
+      const res = await appsScriptClient.deleteRecord('courses', courseId);
+      deleted = Boolean(res?.deleted);
+    } else {
+      const idx = db.courses.findIndex((c) => c.id === courseId);
+      if (idx >= 0) {
+        db.courses.splice(idx, 1);
+        deleted = true;
+      }
+    }
+
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('courses').delete().eq('id', courseId);
+        if (!error && !appsScriptClient.isConfigured()) deleted = true;
+      } catch (err) {
+        console.warn('[Supabase Public Cache deleteCourse exception]:', err);
+      }
+    }
+    return deleted;
   },
 
   async upsertPackage(pkg: TuitionPackage): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('packages').upsert(toPackageRow(pkg));
-      if (error) throw new Error(error.message);
-      return;
+    const row = toPackageRow(pkg);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('packages', row);
+    } else {
+      const idx = db.packages.findIndex((p) => p.id === pkg.id);
+      if (idx >= 0) db.packages[idx] = pkg;
+      else db.packages.push(pkg);
     }
-    const idx = db.packages.findIndex((p) => p.id === pkg.id);
-    if (idx >= 0) db.packages[idx] = pkg;
-    else db.packages.push(pkg);
+
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('packages').upsert(row);
+        if (error) console.warn('[Supabase Public Cache upsertPackage warning]:', error.message);
+      } catch (err) {
+        console.warn('[Supabase Public Cache upsertPackage exception]:', err);
+      }
+    }
+  },
+
+  async deletePackage(packageId: string): Promise<boolean> {
+    let deleted = false;
+    if (appsScriptClient.isConfigured()) {
+      const res = await appsScriptClient.deleteRecord('packages', packageId);
+      deleted = Boolean(res?.deleted);
+    } else {
+      const idx = db.packages.findIndex((p) => p.id === packageId);
+      if (idx >= 0) {
+        db.packages.splice(idx, 1);
+        deleted = true;
+      }
+    }
+
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('packages').delete().eq('id', packageId);
+        if (!error && !appsScriptClient.isConfigured()) deleted = true;
+      } catch (err) {
+        console.warn('[Supabase Public Cache deletePackage exception]:', err);
+      }
+    }
+    return deleted;
   },
 
   async upsertTeacher(teacher: Teacher): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('teachers').upsert(toTeacherRow(teacher));
-      if (error) throw new Error(error.message);
-      return;
+    const row = toTeacherRow(teacher);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('teachers', row);
+    } else {
+      const idx = db.teachers.findIndex((t) => t.id === teacher.id);
+      if (idx >= 0) db.teachers[idx] = teacher;
+      else db.teachers.push(teacher);
     }
-    const idx = db.teachers.findIndex((t) => t.id === teacher.id);
-    if (idx >= 0) db.teachers[idx] = teacher;
-    else db.teachers.push(teacher);
+
+    const sb = getSupabasePublicCache();
+    if (sb) {
+      try {
+        const { error } = await sb.from('teachers').upsert(row);
+        if (error) console.warn('[Supabase Public Cache upsertTeacher warning]:', error.message);
+      } catch (err) {
+        console.warn('[Supabase Public Cache upsertTeacher exception]:', err);
+      }
+    }
   },
 
-  async upsertStudent(student: Student): Promise<void> {
-    const sb = getClient();
+  async deleteTeacher(teacherId: string): Promise<boolean> {
+    let deleted = false;
+    if (appsScriptClient.isConfigured()) {
+      const res = await appsScriptClient.deleteRecord('teachers', teacherId);
+      deleted = Boolean(res?.deleted);
+    } else {
+      const idx = db.teachers.findIndex((t) => t.id === teacherId);
+      if (idx >= 0) {
+        db.teachers.splice(idx, 1);
+        deleted = true;
+      }
+    }
+
+    const sb = getSupabasePublicCache();
     if (sb) {
-      const { error } = await sb.from('students').upsert(toStudentRow(student));
-      if (error) throw new Error(error.message);
+      try {
+        const { error } = await sb.from('teachers').delete().eq('id', teacherId);
+        if (!error && !appsScriptClient.isConfigured()) deleted = true;
+      } catch (err) {
+        console.warn('[Supabase Public Cache deleteTeacher exception]:', err);
+      }
+    }
+    return deleted;
+  },
+
+  // ── Private Operational CRUD (100% Google Sheet ONLY — NEVER Supabase) ──────
+  async upsertStudent(student: Student): Promise<void> {
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('students', toStudentRow(student));
       return;
     }
     const idx = db.students.findIndex((s) => s.id === student.id);
@@ -944,10 +1166,8 @@ export const repo = {
   },
 
   async upsertGuardian(guardian: Guardian): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('guardians').upsert(toGuardianRow(guardian));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('guardians', toGuardianRow(guardian));
       return;
     }
     const idx = db.guardians.findIndex((g) => g.id === guardian.id);
@@ -956,21 +1176,17 @@ export const repo = {
   },
 
   async insertLink(link: GuardianStudentLink): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('guardian_student_links').upsert(toLinkRow(link));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('guardian_student_links', toLinkRow(link));
       return;
     }
     db.links.push(link);
   },
 
   async deleteLink(linkId: string): Promise<boolean> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('guardian_student_links').delete().eq('id', linkId);
-      if (error) throw new Error(error.message);
-      return true;
+    if (appsScriptClient.isConfigured()) {
+      const res = await appsScriptClient.deleteRecord('guardian_student_links', linkId);
+      return Boolean(res?.deleted);
     }
     const idx = db.links.findIndex((l) => l.id === linkId);
     if (idx === -1) return false;
@@ -979,10 +1195,8 @@ export const repo = {
   },
 
   async upsertOnboardingRequest(reqObj: OnboardingRequest): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('onboarding_requests').upsert(toOnboardingRow(reqObj));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('onboarding_requests', toOnboardingRow(reqObj));
       return;
     }
     const idx = db.onboardingRequests.findIndex((r) => r.id === reqObj.id);
@@ -991,10 +1205,8 @@ export const repo = {
   },
 
   async upsertSession(session: ClassSession): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('class_sessions').upsert(toSessionRow(session));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('class_sessions', toSessionRow(session));
       return;
     }
     const idx = db.sessions.findIndex((s) => s.id === session.id);
@@ -1003,10 +1215,8 @@ export const repo = {
   },
 
   async upsertHomework(hw: HomeworkTask): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('homework_tasks').upsert(toHomeworkRow(hw));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('homework_tasks', toHomeworkRow(hw));
       return;
     }
     const idx = db.homework.findIndex((h) => h.id === hw.id);
@@ -1015,10 +1225,8 @@ export const repo = {
   },
 
   async upsertPayment(payment: PaymentRecord): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('payments').upsert(toPaymentRow(payment));
-      if (error) throw new Error(error.message);
+    if (appsScriptClient.isConfigured()) {
+      await appsScriptClient.upsertRecord('payments', toPaymentRow(payment));
       return;
     }
     const idx = db.payments.findIndex((p) => p.id === payment.id);
@@ -1026,52 +1234,151 @@ export const repo = {
     else db.payments.unshift(payment);
   },
 
-  async deleteCourse(courseId: string): Promise<boolean> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('courses').delete().eq('id', courseId);
-      if (error) throw new Error(error.message);
-      return true;
-    }
-    const idx = db.courses.findIndex((c) => c.id === courseId);
-    if (idx === -1) return false;
-    db.courses.splice(idx, 1);
-    return true;
-  },
-
-  async deletePackage(packageId: string): Promise<boolean> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('packages').delete().eq('id', packageId);
-      if (error) throw new Error(error.message);
-      return true;
-    }
-    const idx = db.packages.findIndex((p) => p.id === packageId);
-    if (idx === -1) return false;
-    db.packages.splice(idx, 1);
-    return true;
-  },
-
-  async deleteTeacher(teacherId: string): Promise<boolean> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('teachers').delete().eq('id', teacherId);
-      if (error) throw new Error(error.message);
-      return true;
-    }
-    const idx = db.teachers.findIndex((t) => t.id === teacherId);
-    if (idx === -1) return false;
-    db.teachers.splice(idx, 1);
-    return true;
-  },
-
   async insertSyncLog(log: SyncLog): Promise<void> {
-    const sb = getClient();
-    if (sb) {
-      const { error } = await sb.from('sync_logs').insert(toSyncLogRow(log));
-      if (error) console.warn('[Supabase sync_logs insert warning]:', error.message);
+    if (appsScriptClient.isConfigured()) {
+      try {
+        await appsScriptClient.upsertRecord('sync_logs', toSyncLogRow(log));
+      } catch (err) {
+        console.warn('[Google Sheet sync_logs insert warning]:', err);
+      }
       return;
     }
     db.syncLogs.unshift(log);
+  },
+
+  // ── Manual / On-Demand Public Cache Publish (Google Sheet -> Supabase) ──────
+  async syncPublicCatalogToSupabase(): Promise<{
+    courses: number;
+    packages: number;
+    teachers: number;
+    siteSettingsSynced: boolean;
+    via: 'google-sheet-to-supabase' | 'local-to-supabase';
+  }> {
+    const sb = getSupabasePublicCache();
+    if (!sb) {
+      throw new Error(
+        'Supabase Public Cache is not configured yet. Set SUPABASE_URL and SUPABASE_SECRET_KEY in Vercel.'
+      );
+    }
+
+    let courses: Course[] = [];
+    let packages: TuitionPackage[] = [];
+    let teachers: Teacher[] = [];
+    let siteSettings: SiteSettings | null = null;
+    let via: 'google-sheet-to-supabase' | 'local-to-supabase' = 'local-to-supabase';
+
+    if (appsScriptClient.isConfigured()) {
+      const raw = await appsScriptClient.getPublicCatalog();
+      courses = (raw.courses || []).map(fromCourseRow);
+      packages = (raw.packages || []).map(fromPackageRow);
+      teachers = (raw.teachers || []).map(fromTeacherRow);
+      siteSettings = raw.siteSettings ? { ...defaultSiteSettings(), ...raw.siteSettings } : null;
+      via = 'google-sheet-to-supabase';
+    } else {
+      courses = [...db.courses];
+      packages = [...db.packages];
+      teachers = [...db.teachers];
+      siteSettings = localSiteSettings;
+    }
+
+    const summary = await mirrorPublicCatalogToSupabaseCache(sb, {
+      courses,
+      packages,
+      teachers,
+      siteSettings,
+    });
+
+    await this.insertSyncLog({
+      id: `sync_${crypto.randomBytes(4).toString('hex')}`,
+      direction: 'push_to_sheets',
+      summary: `Published public cache to Supabase (${summary.courses} courses, ${summary.packages} packages, ${summary.teachers} teachers)`,
+      recordsAffected: summary.courses + summary.packages + summary.teachers + (summary.siteSettingsSynced ? 1 : 0),
+      status: 'success',
+      timestamp: new Date().toISOString(),
+    });
+
+    return { ...summary, via };
+  },
+
+  // ── Dual-Storage File Upload (Drive Master + Supabase Public CDN Mirror) ────
+  async uploadAcademyFile(params: {
+    folderKey: AcademyUploadFolder;
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+  }): Promise<{
+    url: string;
+    driveUrl?: string;
+    supabasePublicUrl?: string;
+    storage: 'drive-and-supabase' | 'drive-only' | 'supabase-only';
+    fileName: string;
+    folderKey: AcademyUploadFolder;
+  }> {
+    const isPublic = PUBLIC_UPLOAD_FOLDERS.has(params.folderKey);
+    const safeName =
+      params.fileName
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 120) || 'tazdeed-file';
+    const stampedName = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}_${safeName}`;
+
+    let driveUrl: string | undefined;
+    let supabasePublicUrl: string | undefined;
+
+    // 1. Always save Master Copy to Google Drive if Apps Script Main Backend is live
+    if (appsScriptClient.isConfigured()) {
+      const driveRes = await appsScriptClient.uploadDriveFile({
+        folderKey: params.folderKey,
+        fileName: stampedName,
+        mimeType: params.mimeType,
+        base64Data: params.base64Data,
+        isPublic,
+      });
+      driveUrl = isPublic ? driveRes.directUrl : driveRes.webViewLink;
+    }
+
+    // 2. ONLY public media (`courses`, `teachers`, `branding`) mirrors to Supabase CDN
+    if (isPublic) {
+      const sb = getSupabasePublicCache();
+      if (sb) {
+        const buffer = Buffer.from(params.base64Data, 'base64');
+        const objectPath = `${params.folderKey}/${stampedName}`;
+        const { error } = await sb.storage.from(PUBLIC_MEDIA_BUCKET).upload(objectPath, buffer, {
+          contentType: params.mimeType,
+          upsert: false,
+        });
+        if (error) {
+          console.warn('[Supabase Public Media upload warning]:', error.message);
+        } else {
+          const { data } = sb.storage.from(PUBLIC_MEDIA_BUCKET).getPublicUrl(objectPath);
+          supabasePublicUrl = data?.publicUrl;
+        }
+      }
+    }
+
+    if (!driveUrl && !supabasePublicUrl) {
+      throw new Error(
+        isPublic
+          ? 'No storage backend is configured yet. Set APPS_SCRIPT_WEBAPP_URL (+ secret) or SUPABASE_URL (+ secret) in Vercel.'
+          : 'Private files are stored exclusively in Google Drive. Set APPS_SCRIPT_WEBAPP_URL and APPS_SCRIPT_SECRET in Vercel first.'
+      );
+    }
+
+    const storage =
+      driveUrl && supabasePublicUrl
+        ? 'drive-and-supabase'
+        : driveUrl
+          ? 'drive-only'
+          : 'supabase-only';
+
+    return {
+      // Public assets serve fastest from Supabase CDN; private files always use Google Drive
+      url: (isPublic ? supabasePublicUrl || driveUrl : driveUrl) as string,
+      driveUrl,
+      supabasePublicUrl,
+      storage,
+      fileName: stampedName,
+      folderKey: params.folderKey,
+    };
   },
 };

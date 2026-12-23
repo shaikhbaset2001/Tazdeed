@@ -181,6 +181,22 @@ export function AdminPortal({
     setError(null);
   };
 
+  const handlePublishPublicCache = async () => {
+    clearAlerts();
+    setBusy(true);
+    try {
+      const res = await tazdeedApi.publishPublicCache(token);
+      await Promise.all([onRefreshBootstrap(), onRefresh()]);
+      setNotice(
+        `Public catalog synced to Supabase Cache (${res.published.courses} courses, ${res.published.packages} packages, ${res.published.teachers} teachers). Private data remains 100% in Google Sheet & Drive.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to publish public cache.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // ── Course CRUD ────────────────────────────────────────────────────────────
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -737,9 +753,13 @@ export function AdminPortal({
           </p>
         </div>
         <div className="bg-white border border-[#E6E2D8] rounded-lg p-4 sm:p-5">
-          <p className="text-xs text-[#5C4033]">Primary Store</p>
+          <p className="text-xs text-[#5C4033]">Main Backend</p>
           <p className="text-sm font-semibold text-[#1E1B4B] mt-2">
-            {bootstrap.dataSource === 'supabase' ? 'Supabase Live' : 'Local Store'}
+            {bootstrap.hasGoogleBackendConfig
+              ? 'Google Sheet + Drive'
+              : bootstrap.hasSupabaseConfig
+                ? 'Supabase Cache Only'
+                : 'Local Preview'}
           </p>
         </div>
       </div>
@@ -2229,9 +2249,56 @@ export function AdminPortal({
         </div>
       )}
 
-      {/* TAB 5: Dual-Database Two-Way Sync (Supabase <-> Google Sheets/Drive/Calendar) */}
+      {/* TAB 5: Main Backend (Google Sheet + Drive) & Supabase Fast Public Cache */}
       {activeTab === 'sync' && (
         <div className="space-y-6">
+          {/* Dual-Tier Architecture Status & One-Click Public Cache Publish */}
+          <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1 max-w-2xl">
+                <h3 className="font-display text-lg font-bold text-[#1E1B4B] flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 text-[#F59E0B]" />
+                  <span>Main Backend (Google Sheet + Drive) &amp; Fast Public Cache (Supabase)</span>
+                </h3>
+                <p className="text-xs text-[#475569] leading-relaxed">
+                  All private records (Students, Guardians, Payments, Homework, Reports, Passwords) and master files live exclusively in Google Sheet &amp; Google Drive. Only the 4 public catalog tables (Courses, Packages, Teachers, Site Settings) and public images are cached in Supabase for instant global homepage speed.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy || !bootstrap.hasSupabaseConfig}
+                onClick={() => void handlePublishPublicCache()}
+                className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#F59E0B] ${busy ? 'animate-spin' : ''}`} />
+                <span>Publish Public Cache → Supabase</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-1">
+                <p className="font-semibold text-[#1E1B4B]">
+                  1. Main Backend (Google Sheet + Drive via Apps Script)
+                </p>
+                <p className="font-mono text-[11px] text-[#5C4033]">
+                  {bootstrap.hasGoogleBackendConfig
+                    ? 'Connected (14 Master Tabs + Drive Folders)'
+                    : 'Not Connected Yet — Set APPS_SCRIPT_WEBAPP_URL & APPS_SCRIPT_SECRET in Vercel'}
+                </p>
+              </div>
+              <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-1">
+                <p className="font-semibold text-[#1E1B4B]">
+                  2. Fast Public Cache (Supabase 4 Public Tables + CDN)
+                </p>
+                <p className="font-mono text-[11px] text-[#5C4033]">
+                  {bootstrap.hasSupabaseConfig
+                    ? 'Connected (Courses · Packages · Teachers · Site Settings · tazdeed-media)'
+                    : 'Not Connected Yet — Set SUPABASE_URL & SUPABASE_SECRET_KEY in Vercel'}
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F3F1EC] pb-4">
               <div className="space-y-1">
@@ -2425,7 +2492,13 @@ export function AdminPortal({
       )}
 
       {/* TAB 6: One-Click Setup & Official Brand Kit */}
-      {activeTab === 'setup' && <AdminSetupHub dataSource={bootstrap.dataSource} />}
+      {activeTab === 'setup' && (
+        <AdminSetupHub
+          dataSource={bootstrap.dataSource}
+          hasGoogleBackendConfig={bootstrap.hasGoogleBackendConfig}
+          hasSupabaseConfig={bootstrap.hasSupabaseConfig}
+        />
+      )}
 
       {/* Mandatory User Confirmation Dialog */}
       <ConfirmDialog

@@ -345,4 +345,33 @@ export const tazdeedApi = {
       spreadsheetId?: string;
     }
   ) => apiJson('/api/admin/sync/log', { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  publishPublicCache: (token: string) =>
+    apiJson<{
+      published: {
+        courses: number;
+        packages: number;
+        teachers: number;
+        siteSettingsSynced: boolean;
+        via: 'google-sheet-to-supabase' | 'local-to-supabase';
+      };
+    }>('/api/admin/publish-public-cache', { method: 'POST' }, token),
+
+  uploadFile: (
+    token: string,
+    payload: {
+      folderKey: 'courses' | 'teachers' | 'branding' | 'homework' | 'reports' | 'materials';
+      fileName: string;
+      mimeType: string;
+      base64Data: string;
+    }
+  ) =>
+    apiJson<{
+      url: string;
+      driveUrl?: string;
+      supabasePublicUrl?: string;
+      storage: 'drive-and-supabase' | 'drive-only' | 'supabase-only';
+      fileName: string;
+      folderKey: string;
+    }>('/api/files/upload', { method: 'POST', body: JSON.stringify(payload) }, token),
 };

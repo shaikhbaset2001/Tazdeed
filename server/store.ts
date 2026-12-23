@@ -274,7 +274,13 @@ export function sanitizeExternalUrl(url?: string): string | undefined {
 
 export function getSupabaseClient(): SupabaseClient | null {
   const rawUrl = process.env.SUPABASE_URL?.trim().replace(/^['"]|['"]$/g, '');
-  const rawKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim().replace(/^['"]|['"]$/g, '');
+  const rawKey = (
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ''
+  )
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
   if (!rawUrl || !rawKey) return null;
   try {
     const parsed = new URL(rawUrl);

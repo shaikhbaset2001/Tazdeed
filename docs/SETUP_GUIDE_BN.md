@@ -1,105 +1,88 @@
-# Tazdeed — One-Click Supabase ও Google Apps Script সেটআপ গাইডলাইন (বাংলা)
+# Tazdeed — Google Sheet + Drive Main Backend ও Supabase Public Cache সেটআপ গাইডলাইন (বাংলা)
 
-**ডকুমেন্ট ভার্সন:** v1.4.0  
-**Single Source of Truth:** এই গাইডলাইন, Supabase SQL স্কিমা (`/supabase/schema.sql`), এবং Google Apps Script (`/automation/tazdeed-apps-script.gs`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & ব্র্যান্ড কিট** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
-
----
-
-## ১. এক নজরে পুরো আর্কিটেকচার ও URL রাউটিং
-
-- **Supabase (PostgreSQL):** Tazdeed ওয়েবসাইটের মূল লাইভ ডেটাবেজ (১৪টি খালি টেবিল, নিরাপদ RLS এবং অটোমেটিক `updated_at` ট্রিগার)।
-- **Google Sheet + Apps Script:** অ্যাডমিনের দৈনন্দিন অপারেশনাল ড্যাশবোর্ড, `updated_at` ভিত্তিক টু-ওয়ে স্মার্ট সিংক, অটোমেটিক Google Drive JSON ব্যাকআপ এবং নতুন ট্রায়াল/ভর্তির ইমেইল অ্যালার্ট।
-- **স্ট্যান্ডার্ড URL রাউটিং ও নিরাপত্তা:**
-  - `/` — পাবলিক একাডেমি ওয়েবসাইট (এখানে Admin-এর কোনো লিংক বা বাটন থাকে না)
-  - `/portal` (`/portal/student`, `/portal/guardian`, `/portal/teacher`) — ৩-রোল আসল ইমেইল ও পাসওয়ার্ড লগইন সিস্টেম
-  - `/admin` — শুধুমাত্র অ্যাডমিনের জন্য আলাদা ডেডিকেটেড ইমেইল ও পাসওয়ার্ড লগইন পেজ (সম্পূর্ণভাবে Vercel Environment Variables `TAZDEED_ADMIN_EMAIL` ও `TAZDEED_ADMIN_PASSWORD` দ্বারা নিয়ন্ত্রিত; ৫ বার ভুল চেষ্টায় ১৫ মিনিটের অটো-লক)
-- **নিরাপত্তা নীতি:** কোনো গোপন কী (`SUPABASE_SERVICE_ROLE_KEY`, `TAZDEED_ADMIN_EMAIL`, `TAZDEED_ADMIN_PASSWORD`, `SESSION_SECRET`) কখনোই কোডে বা গিটহাব রেপো-তে লেখা হয় না। সব ইউজার পাসওয়ার্ড সার্ভার-অনলি টেবিলে (`user_credentials`) সল্টেড `scrypt` হ্যাশ হিসেবে থাকে এবং কখনোই Google Sheet বা Drive ব্যাকআপে এক্সপোর্ট হয় না।
+**ডকুমেন্ট ভার্সন:** v2.0.0  
+**Single Source of Truth:** এই গাইডলাইন, Apps Script Main Backend (`/automation/tazdeed-apps-script.gs`), এবং Slim Supabase Public Cache SQL (`/supabase/schema.sql`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & ব্র্যান্ড কিট** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
 
 ---
 
-## ২. ধাপ ১ — Supabase One-Click ডেটাবেজ সেটআপ (২ মিনিট)
+## ১. এক নজরে Dual-Tier আর্কিটেকচার (কেন এটি সেরা ও নিরাপদ)
 
-1. [supabase.com](https://supabase.com)-এ লগ-ইন করে আপনার Tazdeed প্রোজেক্টটি খুলুন (নতুন হলে **New Project** তৈরি করুন)।
-2. বাম মেনু থেকে **SQL Editor** → **New query**-এ ক্লিক করুন।
-3. Admin ড্যাশবোর্ডের **Supabase SQL** ট্যাব থেকে **Copy SQL** বাটনে ক্লিক করুন (অথবা রেপোর `/supabase/schema.sql` ফাইলটি কপি করুন)।
-4. SQL Editor-এ পুরো কোডটি পেস্ট করে **Run** চাপুন।
-   - এতে ১৪টি খালি টেবিল (`courses`, `packages`, `teachers`, `students`, `guardians`, `guardian_student_links`, `onboarding_requests`, `class_sessions`, `homework_tasks`, `progress_reports`, `payments`, `sync_logs`, `app_settings`, `user_credentials`), ইনডেক্স, `updated_at` অটো-ট্রিগার এবং Row-Level Security (RLS) তৈরি হয়ে যাবে।
-   - **বিশেষ সুবিধা:** এই SQL সম্পূর্ণ Idempotent—অর্থাৎ ভবিষ্যতে নতুন কলাম/টেবিল যোগ হলে একইভাবে আবার `Run` করলে আগের কোনো ডেটা মুছবে না।
-5. এবার **Project Settings → API** থেকে নিচের ২টি মান কপি করে রাখুন:
-   - **Project URL** (`https://xxxxxxxx.supabase.co`)
-   - **`service_role` secret key** (সতর্কতা: এটি কখনোই পাবলিক বা ব্রাউজারে শেয়ার করবেন না)
+- **Main Backend (১০০% মূল মালিকানা) = Google Sheet + Google Drive (Apps Script Web App):**
+  - একাডেমির **সমস্ত ডেটা**—৪টি পাবলিক মাস্টার ট্যাব (`Courses`, `Packages`, `Teachers`, `Site_Settings`) এবং ১০টি প্রাইভেট অপারেশনাল ট্যাব (`Guardians`, `Students`, `Guardian_Links`, `Onboarding_Requests`, `Class_Sessions`, `Homework_Tasks`, `Progress_Reports`, `Payments`, `Sync_Logs`, এবং লুকানো `User_Credentials`)—সবকিছু আপনার নিজের Google Sheet-এ থাকে।
+  - একাডেমির **সমস্ত ফাইল**—পাবলিক মিডিয়ার মাস্টার কপি (`Tazdeed Academy/Public_Media/{Courses,Teachers,Branding}`) এবং সব প্রাইভেট ফাইল (`Homework`, `Reports`, `Materials`, `Backups`)—আপনার নিজের Google Drive-এ সংরক্ষিত থাকে।
+- **Fast Public Cache = Supabase (শুধুমাত্র পাবলিক ডেটা ও দ্রুত ছবি লোড):**
+  - হোমপেজ মিলিসেকেন্ডে লোড হওয়ার জন্য Supabase-এ থাকে **মাত্র ৪টি পাবলিক টেবিল** (`courses`, `packages`, `teachers`, `public_site_settings`) এবং **১টি পাবলিক CDN বাকেট** (`tazdeed-media`)।
+  - কোনো শিক্ষার্থী, অভিভাবক, পেমেন্ট, হোমওয়ার্ক, রিপোর্ট বা পাসওয়ার্ড কখনোই Supabase-এ পাঠানো হয় না।
+- **ডাবল সিংক সুবিধা (Dual-Sync):**
+  - `/admin` প্যানেল থেকে কোনো কোর্স, প্যাকেজ, শিক্ষক বা সাইট সেটিংস সেভ করলে প্রথমে Google Sheet-এ সেভ হয় এবং সাথে সাথেই Supabase Public Cache আপডেট হয়ে যায়।
+  - সরাসরি Google Sheet-এ পাবলিক ট্যাব এডিট করলে Apps Script-এর `onEdit` অটো-ট্রিগার স্বয়ংক্রিয়ভাবে Supabase Public Cache আপডেট করে দেয়।
+- **নিরাপদ রুট ও অ্যাক্সেস:**
+  - `/` — পাবলিক একাডেমি ওয়েবসাইট (Supabase Fast Cache থেকে দ্রুত লোড হয়; এখানে Admin লিংক থাকে না)
+  - `/portal` (`/portal/student`, `/portal/guardian`, `/portal/teacher`) — ইমেইল ও পাসওয়ার্ড লগইন (হ্যাশ করা পাসওয়ার্ড Google Sheet-এর লুকানো `User_Credentials` ট্যাবে থাকে)
+  - `/admin` — ডেডিকেটেড অ্যাডমিন লগইন (সম্পূর্ণ Vercel Environment Variables `TAZDEED_ADMIN_EMAIL` ও `TAZDEED_ADMIN_PASSWORD` দ্বারা নিয়ন্ত্রিত; ৫ বার ভুল চেষ্টায় ১৫ মিনিটের অটো-লক)
 
 ---
 
-## ৩. ধাপ ২ — Vercel Environment Variables সেটআপ (২ মিনিট)
+## ২. ধাপ ১ — Supabase Slim Public Cache সেটআপ (২ মিনিট)
+
+1. [supabase.com](https://supabase.com)-এ লগ-ইন করে আপনার Tazdeed প্রোজেক্ট খুলুন।
+2. বাম মেনু থেকে **SQL Editor → New query**-এ যান।
+3. Admin ড্যাশবোর্ডের **Supabase SQL** ট্যাব থেকে **Copy Full SQL** চাপুন (অথবা রেপোর `/supabase/schema.sql` ফাইলটি কপি করুন) এবং **Run** করুন।
+   - এতে মাত্র **৪টি পাবলিক টেবিল** (`courses`, `packages`, `teachers`, `public_site_settings`), রিড-অনলি RLS এবং **১টি পাবলিক মিডিয়া বাকেট** (`tazdeed-media`) অটো-তৈরি হবে।
+4. **Project Settings → API** থেকে নিচের ২টি মান কপি করে রাখুন:
+   - `SUPABASE_URL` (`https://xxxxxxxx.supabase.co`)
+   - `SUPABASE_SECRET_KEY` (`sb_secret_...` বা `service_role` কী)
+
+---
+
+## ৩. ধাপ ২ — Google Sheet + Drive Main Backend (Apps Script Web App) সেটআপ (৩ মিনিট)
+
+1. আপনার Google Drive-এ নতুন একটি Google Sheet তৈরি করুন (নাম: **`Tazdeed Master Database`**)।
+2. ওপরের মেনু থেকে **Extensions → Apps Script**-এ ক্লিক করুন এবং আগের খালি ফাংশন মুছে ফেলুন।
+3. Admin ড্যাশবোর্ডের **Apps Script** ট্যাব থেকে **Copy Full Apps Script** চাপুন (অথবা `/automation/tazdeed-apps-script.gs` কপি করুন), এডিটরে পেস্ট করে **Save (Ctrl+S)** করুন।
+4. Google Sheet ট্যাবটি একবার **Reload (F5)** করুন। ২-৩ সেকেন্ড পর ওপরের মেনুতে **`Tazdeed Sync`** মেনু আসবে।
+5. এবার **`Tazdeed Sync`** মেনু থেকে ক্রমানুসারে চালান:
+   - **`1. Setup Backend Secret & Supabase Public Cache`** — প্রথম পপআপে আপনার জন্য একটি শক্তিশালী `APPS_SCRIPT_SECRET` সাজেস্ট করবে (এটি কপি করে রাখুন, Vercel-এ দিতে হবে)। এরপর `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, এবং `ALERT_EMAIL` দিয়ে সেভ করুন।
+   - **`2. Setup All 14 Tabs & Drive Folders (One-Click)`** — এক ক্লিকেই ১৪টি Sheet ট্যাব (৪টি পাবলিক + ১০টি প্রাইভেট, যার মধ্যে `User_Credentials` স্বয়ংক্রিয়ভাবে লুকানো থাকবে) এবং Google Drive-এ `Tazdeed Academy` মূল ফোল্ডারসহ সব সাব-ফোল্ডার (`Public_Media/Courses`, `Public_Media/Teachers`, `Public_Media/Branding`, `Homework`, `Reports`, `Materials`, `Backups`) অটো-তৈরি হয়ে যাবে।
+6. **সবচেয়ে গুরুত্বপূর্ণ ধাপ — Web App হিসেবে ডিপ্লয়:**
+   - Apps Script এডিটরের ওপরে ডান কোনায় **Deploy → New deployment** ক্লিক করুন।
+   - Select type গিয়ার আইকন → **Web app** বাছুন।
+   - **Execute as:** `Me (আপনার ইমেইল)`
+   - **Who has access:** `Anyone` (চিন্তা নেই—প্রতিটি রিকোয়েস্ট `APPS_SCRIPT_SECRET` ছাড়া ব্লক হয়ে যায়!)
+   - **Deploy** চাপুন এবং তৈরি হওয়া **`https://script.google.com/macros/s/.../exec`** URL-টি কপি করে রাখুন। এটিই আপনার `APPS_SCRIPT_WEBAPP_URL`।
+
+---
+
+## ৪. ধাপ ৩ — Vercel Environment Variables সেটআপ (৭টি পরিচ্ছন্ন সার্ভার ভ্যারিয়েবল)
 
 1. Vercel ড্যাশবোর্ডে আপনার Tazdeed প্রোজেক্টে যান → **Settings → Environment Variables**।
-2. নিচের ভ্যারিয়েবলগুলো যুক্ত করে **Save** করুন:
-   - `SUPABASE_URL` = আপনার Supabase Project URL (`https://...supabase.co` ফরম্যাটে)
-   - `SUPABASE_SERVICE_ROLE_KEY` = আপনার Supabase `service_role` কী
-   - `TAZDEED_ADMIN_EMAIL` = `/admin` লগইনের জন্য আপনার অ্যাডমিন ইমেইল (যেমন: `admin@tazdeed.com`)
-   - `TAZDEED_ADMIN_PASSWORD` = `/admin` লগইনের জন্য আপনার শক্তিশালী অ্যাডমিন পাসওয়ার্ড
-   - `SESSION_SECRET` = যেকোনো দীর্ঘ র‍্যান্ডম টেক্সট (কমপক্ষে ৩২ অক্ষর)
-   - *(ঐচ্ছিক)* `STRIPE_SECRET_KEY` = Stripe কী
+2. নিচের ৭টি ভ্যারিয়েবল যুক্ত করে **Save** করুন (কোনো Google Sheet ID, Drive Folder ID বা Cloud JSON ফাইল লাগবে না):
+   - `APPS_SCRIPT_WEBAPP_URL` = ধাপ ২-এ ডিপ্লয় করা `https://script.google.com/macros/s/.../exec` URL
+   - `APPS_SCRIPT_SECRET` = ধাপ ২-এ তৈরি করা শেয়ার্ড সিক্রেট
+   - `SUPABASE_URL` = আপনার Supabase Project URL (`https://...supabase.co`)
+   - `SUPABASE_SECRET_KEY` = আপনার Supabase Secret কী (`sb_secret_...` বা `service_role`)
+   - `TAZDEED_ADMIN_EMAIL` = `/admin` লগইনের অ্যাডমিন ইমেইল
+   - `TAZDEED_ADMIN_PASSWORD` = `/admin` লগইনের শক্তিশালী পাসওয়ার্ড
+   - `STRIPE_SECRET_KEY` = আপনার Stripe পেমেন্ট সিক্রেট কী
 3. **Settings → Build & Development Settings**-এ নিশ্চিত করুন **Framework Preset = `Vite`** সেট করা আছে।
-4. **Deployments → Redeploy** করুন। ভবিষ্যতে যেকোনো সময় অ্যাডমিন ইমেইল বা পাসওয়ার্ড পরিবর্তন করতে চাইলে Vercel-এ এই দুটি ভ্যারিয়েবল আপডেট করে Redeploy করলেই হবে।
+4. **Deployments → Redeploy** করুন।
 
 ---
 
-## ৪. ধাপ ৩ — Google Sheet ও Apps Script One-Click সেটআপ (৩ মিনিট)
+## ৫. ধাপ ৪ — অটো-সিংক ও ডেইলি ব্যাকআপ চালু করা (১ ক্লিক)
 
-1. আপনার Google Drive-এ নতুন একটি Google Sheet তৈরি করুন (নাম দিতে পারেন: **`Tazdeed Master Database`**)।
-2. ওপরের মেনু থেকে **Extensions → Apps Script**-এ ক্লিক করুন।
-3. এডিটরে আগে থেকে থাকা `myFunction()` কোডটি মুছে ফেলুন।
-4. Admin ড্যাশবোর্ডের **Apps Script** ট্যাব থেকে **Copy Apps Script** বাটনে ক্লিক করুন (অথবা `/automation/tazdeed-apps-script.gs` কপি করুন) এবং Apps Script এডিটরে পেস্ট করে **Save (Ctrl+S)** করুন।
-5. এবার আপনার Google Sheet ট্যাবটি একবার **Reload (F5)** করুন। ২-৩ সেকেন্ড পর ওপরের মেনু বারে **`Tazdeed Sync`** নামে নতুন কাস্টম মেনু দেখতে পাবেন।
-6. প্রথমবার কোনো বাটনে ক্লিক করলে Google অনুমোদন (Authorization) চাইবে:
-   - **Continue → আপনার Google অ্যাকাউন্ট সিলেক্ট করুন → Advanced → Go to Tazdeed (unsafe) → Allow** দিন (এটি আপনার নিজের প্রাইভেট স্ক্রিপ্ট, তাই Google স্ট্যান্ডার্ড সতর্কতা দেখায়)।
+Google Sheet-এর **`Tazdeed Sync → Auto-Sync Triggers`** সাব-মেনু থেকে নিচের দুটি অপশন একবার চালু করে দিন:
 
----
+1. **`Enable Auto-Publish on Public Sheet Edit`** — সরাসরি Google Sheet-এর `Courses`, `Packages`, `Teachers`, বা `Site_Settings` ট্যাবে কোনো কিছু বদলালেই স্বয়ংক্রিয়ভাবে Supabase Public Cache আপডেট হয়ে যাবে।
+2. **`Enable Daily Drive Backup + Trial Alerts (2 AM)`** — প্রতিদিন রাত ২টায় পুরো একাডেমির ডেটা `Tazdeed Academy/Backups` ফোল্ডারে JSON ব্যাকআপ রাখবে (পাসওয়ার্ড ছাড়া) এবং নতুন ট্রায়াল রিকোয়েস্ট থাকলে ইমেইল অ্যালার্ট পাঠাবে।
 
-## ৫. ধাপ ৪ — OnClick মেনু ব্যবহারের নিয়ম
-
-`Tazdeed Sync` মেনুতে নিচের ক্রমানুযায়ী কাজগুলো এক ক্লিকেই করতে পারবেন:
-
-1. **`1. Setup Supabase Keys (Script Properties)`**
-   - পপআপ ডায়ালগে পর্যায়ক্রমে `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, এবং অ্যালার্ট পাওয়ার জন্য আপনার ইমেইল (`ALERT_EMAIL`) দিন।
-   - কোডে কোনো কী না রেখেই এগুলো নিরাপদে Script Properties-এ সেভ হবে এবং সাথে সাথে কানেকশন টেস্ট হয়ে যাবে।
-2. **`2. Create / Update All 12 Tabs`**
-   - এক ক্লিকেই সব ১২টি ট্যাব (`Courses`, `Packages`, `Teachers`, `Guardians`, `Students`, `Guardian_Links`, `Onboarding_Requests`, `Class_Sessions`, `Homework_Tasks`, `Progress_Reports`, `Payments`, `Sync_Logs`) তৈরি ও হেডার ফরম্যাট হয়ে যাবে।
-   - **গোপনীয়তা:** `app_settings` এবং `user_credentials` টেবিল (যেখানে অ্যাডমিন পাসকোড ও ইউজার পাসওয়ার্ডের এনক্রিপ্টেড হ্যাশ থাকে) কখনোই Google Sheet বা Drive ব্যাকআপে আনা হয় না।
-3. **`3. Smart Two-Way Sync (updated_at)`**
-   - Supabase ও Google Sheet-এর প্রতিটি সারির `id` এবং `updated_at` সময় তুলনা করে।
-   - যেদিকে শেষে এডিট হয়েছে, সেটিই জয়ী (Last-Write-Wins) হয়ে অন্য পাশে আপডেট হয়।
-   - Google Sheet-এ কোনো সেল এডিট করলেই `onEdit` ফাংশন স্বয়ংক্রিয়ভাবে ওই সারির `updated_at` সময় আপডেট করে দেয়।
-4. **`4. Force Pull` ও `5. Force Push`**
-   - কখনো পুরো Sheet নতুন করে Supabase থেকে রিসেট করতে চাইলে **Force Pull**, অথবা Sheet-এর পুরো ডেটা Supabase-এ পাঠাতে চাইলে **Force Push** ব্যবহার করুন।
-5. **`6. Backup Full DB to Google Drive (JSON)`**
-   - Google Drive-এ **`Tazdeed Backups`** ফোল্ডার তৈরি করে তারিখ-সময়সহ পূর্ণ ডেটাবেজের `.json` ব্যাকআপ সেভ করে।
-6. **`7. Check & Email New Trial Requests`**
-   - নতুন কোনো শিক্ষার্থী ট্রায়াল বা ভর্তির ফর্ম পূরণ করলে আপনার `ALERT_EMAIL`-এ বিস্তারিত সামারি পাঠায়। একবার নোটিফাই করা রিকোয়েস্টের জন্য দ্বিতীয়বার ইমেইল যায় না।
-7. **`Auto-Sync Triggers` সাব-মেনু**
-   - **Enable Hourly Smart Sync + Alerts:** প্রতি ১ ঘণ্টা পরপর স্বয়ংক্রিয়ভাবে টু-ওয়ে সিংক ও নতুন রিকোয়েস্টের ইমেইল অ্যালার্ট চলবে।
-   - **Enable Daily Smart Sync + Drive Backup (2 AM):** প্রতিদিন রাত ২টায় স্মার্ট সিংক + Google Drive-এ পূর্ণ JSON ব্যাকআপ নেবে।
-   - **Remove All Auto Triggers:** যেকোনো সময় এক ক্লিকে সব অটো-ট্রিগার বন্ধ করতে পারবেন।
+> **ম্যানুয়াল পাবলিশ:** যেকোনো সময় Google Sheet-এর **`3. Publish Public Catalog to Supabase Now`** অথবা `/admin` প্যানেলের **Dual-DB Sync** ট্যাবের **Publish Public Cache → Supabase** বাটন দিয়ে এক ক্লিকে ক্যাশ রিফ্রেশ করতে পারবেন।
 
 ---
 
-## ৬. ভবিষ্যতে স্কিমা বা ফিচার আপডেট করার নিয়ম (Zero-Friction Workflow)
+## ৬. সাধারণ সমস্যা ও দ্রুত সমাধান
 
-ভবিষ্যতে Tazdeed-এ নতুন কোনো কলাম বা টেবিল যোগ করলে নিচের ৩টি ধাপেই সব আপডেট হয়ে যাবে:
-
-1. **রেপো আপডেট:** `/supabase/schema.sql`-এ নতুন `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` বা `CREATE TABLE IF NOT EXISTS` যোগ করুন এবং `/automation/tazdeed-apps-script.gs`-এর `TABLE_SCHEMAS` লিস্টে কলামের নাম যোগ করুন।
-2. **Supabase-এ রি-রান:** Admin ড্যাশবোর্ডের **One-Click Setup** ট্যাব থেকে আপডেটেড SQL কপি করে Supabase SQL Editor-এ আবার `Run` করুন (কোনো পুরনো ডেটা মুছবে না)।
-3. **Apps Script-এ আপডেট:** আপডেটেড Apps Script কপি করে Google Apps Script এডিটরে পেস্ট-সেভ করে `Tazdeed Sync → 2. Create / Update All 12 Tabs` চাপুন—নতুন কলামগুলো আগের ডেটা না মুছেই স্বয়ংক্রিয়ভাবে যুক্ত হয়ে যাবে।
-
-> **দ্রষ্টব্য:** Admin ড্যাশবোর্ডের **One-Click Setup & বাংলা গাইড** ট্যাব সরাসরি রেপোর এই তিনটি ফাইল থেকেই কনটেন্ট পড়ে—তাই রেপো আপডেট করলেই ড্যাশবোর্ডও সবসময় স্বয়ংক্রিয়ভাবে আপডেটেড থাকবে।
-
----
-
-## ৭. সাধারণ সমস্যা ও দ্রুত সমাধান
-
-- **সমস্যা: `Invalid SUPABASE_URL` দেখায়** → নিশ্চিত করুন URL-টি `https://` দিয়ে শুরু হয়েছে এবং `postgres://` কানেকশন স্ট্রিং নয়।
-- **সমস্যা: Google Sheet-এ `Tazdeed Sync` মেনু আসছে না** → Apps Script সেভ (`Ctrl+S`) করে Google Sheet ব্রাউজার ট্যাবটি রিফ্রেশ করুন এবং ৫ সেকেন্ড অপেক্ষা করুন।
-- **সমস্যা: `Supabase HTTP 404` বা `relation does not exist`** → আগে Supabase SQL Editor-এ `/supabase/schema.sql` সম্পূর্ণ রান করা হয়েছে কিনা যাচাই করুন।
-- **সমস্যা: নতুন ডেটাবেজে ওয়েবসাইটে কোনো কোর্স বা প্যাকেজ দেখাচ্ছে না** → Tazdeed-এ কোনো হার্ডকোডেড ডেমো ডেটা রাখা হয়নি। Admin পোর্টালে লগ-ইন করে **Courses & Packages**, **Teachers**, এবং **Site Settings** ট্যাব থেকে আপনার আসল কোর্স, প্যাকেজ, শিক্ষক ও হোমপেজ টেক্সট যোগ করুন (অথবা Google Sheet-এ লিখে `Smart Sync` চালান)।
+- **সমস্যা: `Unauthorized backend request`** → Vercel-এর `APPS_SCRIPT_SECRET` এবং Apps Script Properties-এর `APPS_SCRIPT_SECRET` হুবহু এক কিনা যাচাই করুন।
+- **সমস্যা: `did not return valid JSON`** → Apps Script **Deploy → Manage deployments**-এ নিশ্চিত করুন Web App অ্যাক্সেস `Anyone` দেওয়া আছে এবং নতুন কোড পেস্ট করলে **New version** দিয়ে রি-ডিপ্লয় করুন।
+- **সমস্যা: ছবি দ্রুত লোড হচ্ছে না** → নিশ্চিত করুন `SUPABASE_URL` ও `SUPABASE_SECRET_KEY` Vercel-এ দেওয়া আছে এবং `/supabase/schema.sql` রান করে `tazdeed-media` বাকেট তৈরি করা হয়েছে।
+- **সমস্যা: প্রথমবার হোমপেজ খালি দেখাচ্ছে** → Tazdeed-এ কোনো হার্ডকোডেড ডেমো ডেটা নেই। `/admin`-এ লগ-ইন করে আপনার আসল কোর্স, প্যাকেজ, শিক্ষক ও সাইট সেটিংস যোগ করুন—সাথে সাথেই Google Sheet ও Supabase Public Cache দুটিতেই সেভ হয়ে ওয়েবসাইটে লাইভ দেখাবে।

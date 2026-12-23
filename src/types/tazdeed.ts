@@ -299,7 +299,8 @@ export interface AuthSession {
 }
 
 export interface AcademyBootstrapPayload {
-  dataSource: 'supabase' | 'local-preview';
+  dataSource: 'google-sheet-primary' | 'supabase-cache' | 'local-preview';
+  hasGoogleBackendConfig: boolean;
   hasSupabaseConfig: boolean;
   hasStripeConfig: boolean;
   hasAdminPasscodeEnv: boolean;
