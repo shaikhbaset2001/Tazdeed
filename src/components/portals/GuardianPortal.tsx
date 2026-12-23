@@ -44,6 +44,8 @@ export function GuardianPortal({
   // Add Child form
   const [childName, setChildName] = useState('');
   const [childAge, setChildAge] = useState('8');
+  const [childEmail, setChildEmail] = useState('');
+  const [childPassword, setChildPassword] = useState('');
   const [childCourseId, setChildCourseId] = useState(courses[0]?.id || '');
   const [childPackageId, setChildPackageId] = useState(packages[0]?.id || '');
   const [childTeacherId, setChildTeacherId] = useState(teachers[0]?.id || '');
@@ -97,20 +99,32 @@ export function GuardianPortal({
   const handleAddChild = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!childName.trim()) return;
+    if (childPassword.trim() && childPassword.trim().length < 8) {
+      setNotice('Student login password must be at least 8 characters.');
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
-      await tazdeedApi.addGuardianChild(token, {
+      const created = await tazdeedApi.addGuardianChild(token, {
         fullName: childName.trim(),
         age: Number(childAge) || 8,
         courseId: childCourseId,
         packageId: childPackageId,
         teacherId: childTeacherId,
+        email: childEmail.trim() || undefined,
+        password: childPassword.trim() || undefined,
       });
       await onRefresh();
       setChildName('');
+      setChildEmail('');
+      setChildPassword('');
       setShowAddChild(false);
-      setNotice('Child profile created and linked to your family account.');
+      setNotice(
+        childPassword.trim()
+          ? `Child profile created! Student Portal login email: ${created.student.email}`
+          : `Child profile created and linked (${created.student.email}).`
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Unable to add child.');
     } finally {
@@ -243,76 +257,106 @@ export function GuardianPortal({
         {showAddChild && (
           <form
             onSubmit={handleAddChild}
-            className="p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+            className="p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-3"
           >
-            <div>
-              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Child Full Name</label>
-              <input
-                type="text"
-                required
-                value={childName}
-                onChange={(e) => setChildName(e.target.value)}
-                placeholder="Child's full name"
-                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Child Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={childName}
+                  onChange={(e) => setChildName(e.target.value)}
+                  placeholder="Child's full name"
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Age</label>
+                <input
+                  type="number"
+                  min={3}
+                  max={25}
+                  required
+                  value={childAge}
+                  onChange={(e) => setChildAge(e.target.value)}
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Track</label>
+                <select
+                  value={childCourseId}
+                  onChange={(e) => setChildCourseId(e.target.value)}
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                >
+                  {courses.length === 0 && <option value="">General 1-on-1 Track</option>}
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {resolveTranslation(c.translations, lang).value.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Monthly Plan</label>
+                <select
+                  value={childPackageId}
+                  onChange={(e) => setChildPackageId(e.target.value)}
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                >
+                  {packages.length === 0 && <option value="">Assigned by Admin</option>}
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {resolveTranslation(p.translations, lang).value.name} (${p.monthlyFeeUsd}/mo)
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Age</label>
-              <input
-                type="number"
-                min={3}
-                max={25}
-                required
-                value={childAge}
-                onChange={(e) => setChildAge(e.target.value)}
-                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Track</label>
-              <select
-                value={childCourseId}
-                onChange={(e) => setChildCourseId(e.target.value)}
-                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
-              >
-                {courses.length === 0 && <option value="">General 1-on-1 Track</option>}
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {resolveTranslation(c.translations, lang).value.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Monthly Plan</label>
-              <select
-                value={childPackageId}
-                onChange={(e) => setChildPackageId(e.target.value)}
-                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
-              >
-                {packages.length === 0 && <option value="">Assigned by Admin</option>}
-                {packages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {resolveTranslation(p.translations, lang).value.name} (${p.monthlyFeeUsd}/mo)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={busy}
-                className="flex-1 min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
-              >
-                Create &amp; Link
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAddChild(false)}
-                className="min-h-11 px-3 py-2 text-xs text-[#475569] border border-[#E6E2D8] bg-white rounded-md cursor-pointer"
-              >
-                Cancel
-              </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-[#E6E2D8]">
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
+                  Student Login Email (optional)
+                </label>
+                <input
+                  type="email"
+                  value={childEmail}
+                  onChange={(e) => setChildEmail(e.target.value)}
+                  placeholder="Auto-generated if left blank"
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
+                  Student Portal Password (optional, 8+ chars)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={childPassword}
+                  onChange={(e) => setChildPassword(e.target.value)}
+                  placeholder="Let your child sign in directly"
+                  className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="flex-1 min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                >
+                  Create &amp; Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddChild(false)}
+                  className="min-h-11 px-3 py-2 text-xs text-[#475569] border border-[#E6E2D8] bg-white rounded-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -371,7 +415,9 @@ export function GuardianPortal({
                     Status:{' '}
                     <span className="capitalize font-semibold text-[#1E1B4B]">
                       {activeChild.status}
-                    </span>
+                    </span>{' '}
+                    · Login:{' '}
+                    <span className="font-mono text-[#1E1B4B]">{activeChild.email}</span>
                   </p>
                 </div>
                 <button

@@ -1,14 +1,25 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, LogOut, Menu, ShieldCheck, UserPlus, X } from 'lucide-react';
-import { tazdeedApi } from '../services/api';
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LogOut,
+  Menu,
+  ShieldAlert,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { ApiError, tazdeedApi } from '../services/api';
 import type {
   AcademyBootstrapPayload,
   AuthSession,
   LanguageCode,
+  PortalRole,
   PortalStatePayload,
-  UserRole,
 } from '../types/tazdeed';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import { AdminAuthGate } from './AdminAuthGate';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { TazdeedLogo } from './TazdeedLogo';
 import { AdminPortal } from './portals/AdminPortal';
@@ -17,21 +28,30 @@ import { StudentPortal } from './portals/StudentPortal';
 import { TeacherPortal } from './portals/TeacherPortal';
 
 interface PortalShellProps {
+  mode: 'portal' | 'admin';
   lang: LanguageCode;
   onChangeLang: (lang: LanguageCode) => void;
   bootstrap: AcademyBootstrapPayload;
-  initialRole?: UserRole;
+  initialRole?: PortalRole;
   session: AuthSession | null;
   googleToken: string | null;
   googleEmail: string | null;
   onSessionChange: (session: AuthSession | null) => void;
+  onSelectRoleRoute?: (role: PortalRole) => void;
   onGoogleSignIn: () => Promise<{ email: string; token: string } | null>;
   onGoogleSignOut: () => Promise<void>;
   onRefreshBootstrap: () => Promise<void>;
   onBackHome: () => void;
 }
 
+function formatCountdown(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function PortalShell({
+  mode,
   lang,
   onChangeLang,
   bootstrap,
@@ -40,53 +60,55 @@ export function PortalShell({
   googleToken,
   googleEmail,
   onSessionChange,
+  onSelectRoleRoute,
   onGoogleSignIn,
   onGoogleSignOut,
   onRefreshBootstrap,
   onBackHome,
 }: PortalShellProps) {
-  const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
-  const [personas, setPersonas] = useState<{
-    teachers: Array<{ id: string; name: string; email: string }>;
-    students: Array<{ id: string; name: string; email: string }>;
-    guardians: Array<{ id: string; name: string; email: string }>;
-  }>({ teachers: [], students: [], guardians: [] });
-  const [selectedActorId, setSelectedActorId] = useState('');
-  const [fallbackEmail, setFallbackEmail] = useState('');
-  const [adminPasscode, setAdminPasscode] = useState('');
+  const [selectedRole, setSelectedRole] = useState<PortalRole>(initialRole);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Guardian registration fields
   const [guardianSignupMode, setGuardianSignupMode] = useState(false);
   const [newGuardianName, setNewGuardianName] = useState('');
   const [newGuardianEmail, setNewGuardianEmail] = useState('');
   const [newGuardianWhatsapp, setNewGuardianWhatsapp] = useState('');
+  const [newGuardianPassword, setNewGuardianPassword] = useState('');
+  const [newGuardianConfirm, setNewGuardianConfirm] = useState('');
+
   const [portalState, setPortalState] = useState<PortalStatePayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [changePwOpen, setChangePwOpen] = useState(false);
 
   const brandName = bootstrap.siteSettings?.brandName?.trim() || 'Tazdeed';
+
+  // Isolate admin and non-admin sessions by route zone
+  const activeSession =
+    mode === 'admin'
+      ? session?.role === 'admin'
+        ? session
+        : null
+      : session && session.role !== 'admin'
+        ? session
+        : null;
 
   useEffect(() => {
     setSelectedRole(initialRole);
   }, [initialRole]);
 
   useEffect(() => {
-    tazdeedApi
-      .getPersonas()
-      .then((p) => {
-        setPersonas(p);
-      })
-      .catch(() => {});
-  }, [bootstrap.teachers.length]);
-
-  useEffect(() => {
-    if (selectedRole === 'teacher') {
-      setSelectedActorId(personas.teachers[0]?.id || '');
-    } else if (selectedRole === 'student') {
-      setSelectedActorId(personas.students[0]?.id || '');
-    } else if (selectedRole === 'guardian') {
-      setSelectedActorId(personas.guardians[0]?.id || '');
-    }
-  }, [selectedRole, personas]);
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setLockoutSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -110,81 +132,84 @@ export function PortalShell({
   };
 
   useEffect(() => {
-    if (session?.token) {
-      void loadPortalState(session.token);
+    if (activeSession?.token) {
+      void loadPortalState(activeSession.token);
     } else {
       setPortalState(null);
     }
-  }, [session?.token]);
+  }, [activeSession?.token]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockoutSeconds > 0) return;
     setAuthError(null);
-    setLoading(true);
-    try {
-      if (selectedRole === 'admin' && !bootstrap.isAdminClaimed) {
-        const res = await tazdeedApi.claimAdmin(adminPasscode);
-        await onRefreshBootstrap();
-        onSessionChange(res.session);
-        setAdminPasscode('');
+
+    if (selectedRole === 'guardian' && guardianSignupMode) {
+      if (newGuardianPassword.trim().length < 8) {
+        setAuthError('Password must be at least 8 characters.');
         return;
       }
-
-      if (selectedRole === 'guardian' && guardianSignupMode) {
+      if (newGuardianPassword !== newGuardianConfirm) {
+        setAuthError('Password and confirmation do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
         const res = await tazdeedApi.registerGuardian({
           fullName: newGuardianName,
           email: newGuardianEmail,
           whatsapp: newGuardianWhatsapp,
           timezone: tz,
+          password: newGuardianPassword,
         });
+        setNewGuardianPassword('');
+        setNewGuardianConfirm('');
         onSessionChange(res.session);
-        return;
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Unable to register Guardian account.');
+      } finally {
+        setLoading(false);
       }
-
-      const res = await tazdeedApi.login({
-        role: selectedRole,
-        actorId: selectedRole === 'admin' ? undefined : selectedActorId || undefined,
-        email: selectedRole === 'admin' ? undefined : !selectedActorId ? fallbackEmail.trim() : undefined,
-        passcode: selectedRole === 'admin' ? adminPasscode : undefined,
-      });
-      onSessionChange(res.session);
-      setAdminPasscode('');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
-    } finally {
-      setLoading(false);
+      return;
     }
-  };
 
-  const handleGoogleAdminSignIn = async () => {
-    setAuthError(null);
     setLoading(true);
     try {
-      const gRes = await onGoogleSignIn();
-      if (gRes?.token) {
-        const res = await tazdeedApi.login({
-          role: 'admin',
-          googleAccessToken: gRes.token,
-        });
-        onSessionChange(res.session);
-      }
+      const res = await tazdeedApi.login({
+        role: selectedRole,
+        email: email.trim(),
+        password,
+      });
+      setPassword('');
+      onSessionChange(res.session);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google Admin sign-in failed.');
+      if (err instanceof ApiError && err.retryAfterSeconds && err.retryAfterSeconds > 0) {
+        setLockoutSeconds(err.retryAfterSeconds);
+      }
+      setAuthError(err instanceof Error ? err.message : 'Invalid email or password.');
     } finally {
       setLoading(false);
     }
   };
 
-  // ── Unauthenticated Role Portal Sign-In Gate ────────────────────────────────
-  if (!session) {
-    const roleAccounts =
-      selectedRole === 'teacher'
-        ? personas.teachers
-        : selectedRole === 'guardian'
-          ? personas.guardians
-          : personas.students;
+  // ── Dedicated /admin Gate ───────────────────────────────────────────────────
+  if (mode === 'admin' && !activeSession) {
+    return (
+      <AdminAuthGate
+        lang={lang}
+        onChangeLang={onChangeLang}
+        bootstrap={bootstrap}
+        onSessionChange={(next) => onSessionChange(next)}
+        onGoogleSignIn={onGoogleSignIn}
+        onRefreshBootstrap={onRefreshBootstrap}
+        onBackHome={onBackHome}
+      />
+    );
+  }
 
+  // ── Public 3-Role Portal Sign-In Gate (/portal/*) ───────────────────────────
+  if (!activeSession) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] text-[#1E293B] flex flex-col">
         <header className="bg-white border-b border-[#E6E2D8] px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -204,16 +229,20 @@ export function PortalShell({
             <div className="space-y-2">
               <TazdeedLogo size="sm" wordmark={brandName} />
               <h1 className="font-display text-2xl font-bold text-[#1E1B4B] pt-1">
-                Sign in to your Portal
+                {selectedRole === 'guardian' && guardianSignupMode
+                  ? 'Create Family Account'
+                  : 'Sign in to your Portal'}
               </h1>
               <p className="text-xs text-[#475569] leading-relaxed">
-                Select your role below. Sessions use server-verified Bearer tokens held strictly in memory.
+                {selectedRole === 'guardian' && guardianSignupMode
+                  ? 'Register as a parent or guardian with a private password to add children and book 1-on-1 classes.'
+                  : 'Choose your academy role and sign in with your registered email and password.'}
               </p>
             </div>
 
-            {/* 4-Role Selector */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-[#F3F1EC] rounded-md">
-              {(['student', 'guardian', 'teacher', 'admin'] as UserRole[]).map((role) => (
+            {/* 3-Role Public Selector (Student | Guardian | Teacher — Admin strictly excluded) */}
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#F3F1EC] rounded-md">
+              {(['student', 'guardian', 'teacher'] as PortalRole[]).map((role) => (
                 <button
                   key={role}
                   type="button"
@@ -221,6 +250,7 @@ export function PortalShell({
                     setSelectedRole(role);
                     setAuthError(null);
                     setGuardianSignupMode(false);
+                    onSelectRoleRoute?.(role);
                   }}
                   className={`min-h-10 py-2 text-xs font-medium rounded capitalize transition-colors cursor-pointer ${
                     selectedRole === role
@@ -233,53 +263,24 @@ export function PortalShell({
               ))}
             </div>
 
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
-              {selectedRole === 'admin' ? (
-                <div className="space-y-4">
-                  <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md text-xs text-[#475569] flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-[#1E1B4B] shrink-0 mt-0.5" />
-                    <span>
-                      {!bootstrap.isAdminClaimed
-                        ? 'First-run Admin setup: Choose an Admin passcode (min 6 characters) to lock and claim your Tazdeed Admin workspace, or sign in with your Founder Google account.'
-                        : 'Enter your Admin passcode or sign in with your Founder Google account.'}
-                    </span>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#1E1B4B] mb-1.5">
-                      {!bootstrap.isAdminClaimed ? 'Create Admin Passcode' : 'Admin Passcode'}
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={adminPasscode}
-                      onChange={(e) => setAdminPasscode(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full min-h-11 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {loading
-                      ? 'Verifying...'
-                      : !bootstrap.isAdminClaimed
-                        ? 'Claim & Enter Admin Hub'
-                        : 'Sign in as Admin'}
-                  </button>
-
-                  <div className="pt-3 border-t border-[#F3F1EC] flex flex-col items-center gap-2">
-                    <p className="text-[11px] text-[#475569]">Or connect Founder Google Workspace directly</p>
-                    <GoogleSignInButton
-                      onClick={handleGoogleAdminSignIn}
-                      loading={loading}
-                      label="Sign in with Google (Admin + Workspace)"
-                    />
-                  </div>
+            {lockoutSeconds > 0 && (
+              <div className="p-3.5 bg-[#FEF2F2] border border-[#FECACA] rounded-md text-xs text-[#991B1B] flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#B91C1C]" />
+                <div>
+                  <p className="font-semibold">Temporary Sign-In Cooldown</p>
+                  <p>
+                    Too many failed attempts. Please wait{' '}
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatCountdown(lockoutSeconds)}
+                    </span>{' '}
+                    before trying again.
+                  </p>
                 </div>
-              ) : selectedRole === 'guardian' && guardianSignupMode ? (
+              </div>
+            )}
+
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              {selectedRole === 'guardian' && guardianSignupMode ? (
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
@@ -291,7 +292,7 @@ export function PortalShell({
                       value={newGuardianName}
                       onChange={(e) => setNewGuardianName(e.target.value)}
                       placeholder="Parent or guardian name"
-                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
                     />
                   </div>
                   <div>
@@ -301,10 +302,11 @@ export function PortalShell({
                     <input
                       type="email"
                       required
+                      autoComplete="email"
                       value={newGuardianEmail}
                       onChange={(e) => setNewGuardianEmail(e.target.value)}
                       placeholder="parent@example.com"
-                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
                     />
                   </div>
                   <div>
@@ -316,7 +318,47 @@ export function PortalShell({
                       value={newGuardianWhatsapp}
                       onChange={(e) => setNewGuardianWhatsapp(e.target.value)}
                       placeholder="+880 / +44 / +1..."
-                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
+                      Create Password (min 8 characters)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={newGuardianPassword}
+                        onChange={(e) => setNewGuardianPassword(e.target.value)}
+                        placeholder="At least 8 characters"
+                        className="w-full min-h-11 ps-3 pe-10 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 px-3 text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
+                      Confirm Password
+                    </label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={newGuardianConfirm}
+                      onChange={(e) => setNewGuardianConfirm(e.target.value)}
+                      placeholder="Re-enter password"
+                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
                     />
                   </div>
                   <button
@@ -324,72 +366,96 @@ export function PortalShell({
                     disabled={loading}
                     className="w-full min-h-11 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
                   >
-                    Create Family Account &amp; Add Children
+                    {loading ? 'Creating Account...' : 'Create Family Account & Add Children'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setGuardianSignupMode(false)}
+                    onClick={() => {
+                      setGuardianSignupMode(false);
+                      setAuthError(null);
+                    }}
                     className="w-full min-h-10 text-xs text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
                   >
-                    Back to Guardian sign-in
+                    Already registered? Sign in to Guardian Portal
                   </button>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {roleAccounts.length > 0 ? (
-                    <div>
-                      <label className="block text-xs font-medium text-[#1E1B4B] mb-1.5">
-                        Select {selectedRole} account
-                      </label>
-                      <select
-                        value={selectedActorId}
-                        onChange={(e) => setSelectedActorId(e.target.value)}
-                        className="w-full min-h-11 px-3 py-2 text-sm bg-[#FAF9F6] text-[#1E293B] border border-[#E6E2D8] rounded-md"
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E1B4B] mb-1.5">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      disabled={lockoutSeconds > 0 || loading}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={
+                        selectedRole === 'teacher'
+                          ? 'instructor@tazdeed.com'
+                          : selectedRole === 'student'
+                            ? 'student@example.com'
+                            : 'parent@example.com'
+                      }
+                      className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B] disabled:bg-[#FAF9F6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#1E1B4B] mb-1.5">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        disabled={lockoutSeconds > 0 || loading}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full min-h-11 ps-3 pe-10 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B] disabled:bg-[#FAF9F6]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 px-3 text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
                       >
-                        {roleAccounts.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            {acc.name} ({acc.email})
-                          </option>
-                        ))}
-                      </select>
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md text-xs text-[#475569] leading-relaxed">
-                        No {selectedRole} accounts exist in the database yet.{' '}
-                        {selectedRole === 'guardian'
-                          ? 'Register a new Guardian family account below to get started immediately.'
-                          : selectedRole === 'teacher'
-                            ? 'Create Teacher profiles from the Admin Portal first.'
-                            : 'Enroll a student via the public Trial form or Admin Portal first.'}
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[#1E1B4B] mb-1">
-                          Sign in by registered email (optional)
-                        </label>
-                        <input
-                          type="email"
-                          value={fallbackEmail}
-                          onChange={(e) => setFallbackEmail(e.target.value)}
-                          placeholder="name@example.com"
-                          className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
-                        />
-                      </div>
-                    </div>
-                  )}
+                  </div>
+
+                  <p className="text-[11px] text-[#475569] leading-relaxed">
+                    {selectedRole === 'student'
+                      ? 'Student credentials are created by your parent/guardian or academy coordinator.'
+                      : selectedRole === 'teacher'
+                        ? 'Instructor credentials are issued upon faculty onboarding.'
+                        : 'Sign in with your family account email and password, or register a new Guardian account below.'}
+                  </p>
 
                   <button
                     type="submit"
-                    disabled={loading || (!selectedActorId && !fallbackEmail.trim())}
-                    className="w-full min-h-11 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                    disabled={loading || lockoutSeconds > 0 || !email.trim() || !password}
+                    className="w-full min-h-11 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50 capitalize"
                   >
-                    {loading ? 'Signing in...' : `Enter ${selectedRole} Portal`}
+                    {loading
+                      ? 'Signing in...'
+                      : lockoutSeconds > 0
+                        ? `Locked (${formatCountdown(lockoutSeconds)})`
+                        : `Sign in to ${selectedRole} Portal`}
                   </button>
 
                   {selectedRole === 'guardian' && (
                     <button
                       type="button"
-                      onClick={() => setGuardianSignupMode(true)}
+                      onClick={() => {
+                        setGuardianSignupMode(true);
+                        setAuthError(null);
+                      }}
                       className="w-full min-h-11 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] rounded-md hover:border-[#1E1B4B] cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4 text-[#F59E0B]" />
@@ -399,7 +465,7 @@ export function PortalShell({
                 </div>
               )}
 
-              {authError && (
+              {authError && lockoutSeconds === 0 && (
                 <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3 py-2">
                   {authError}
                 </p>
@@ -426,13 +492,13 @@ export function PortalShell({
             <TazdeedLogo size="sm" wordmark={brandName} />
           </button>
           <span className="text-[11px] font-mono uppercase font-semibold text-[#D97706]">
-            {session.role}
+            {activeSession.role}
           </span>
         </div>
 
         <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-0.5">
-          <p className="text-xs font-semibold text-[#1E1B4B] truncate">{session.displayName}</p>
-          <p className="text-[11px] text-[#475569] truncate">{session.email}</p>
+          <p className="text-xs font-semibold text-[#1E1B4B] truncate">{activeSession.displayName}</p>
+          <p className="text-[11px] text-[#475569] truncate">{activeSession.email}</p>
         </div>
 
         <div className="space-y-2">
@@ -442,6 +508,19 @@ export function PortalShell({
       </div>
 
       <div className="space-y-2 pt-4 border-t border-[#F3F1EC]">
+        {activeSession.role !== 'admin' && (
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              setChangePwOpen(true);
+            }}
+            className="w-full min-h-11 flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#1E1B4B] hover:bg-[#FAF9F6] rounded-md cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4 text-[#F59E0B] shrink-0" />
+            <span>Change Password</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -462,7 +541,7 @@ export function PortalShell({
           className="w-full min-h-11 flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
         >
           <LogOut className="w-4 h-4 shrink-0" />
-          <span>Switch Role / Sign Out</span>
+          <span>{activeSession.role === 'admin' ? 'Sign Out Admin' : 'Switch Role / Sign Out'}</span>
         </button>
       </div>
     </>
@@ -521,7 +600,9 @@ export function PortalShell({
             <div className="text-xs text-[#475569] truncate">
               <span className="font-semibold text-[#1E1B4B]">{brandName}</span>
               <span className="mx-1.5 text-[#F59E0B]">/</span>
-              <span className="capitalize font-medium text-[#1E293B]">{session.role} Portal</span>
+              <span className="capitalize font-medium text-[#1E293B]">
+                {activeSession.role === 'admin' ? 'Admin Command Hub' : `${activeSession.role} Portal`}
+              </span>
             </div>
           </div>
 
@@ -547,43 +628,43 @@ export function PortalShell({
             </div>
           ) : portalState ? (
             <>
-              {session.role === 'student' && (
+              {activeSession.role === 'student' && (
                 <StudentPortal
-                  token={session.token}
+                  token={activeSession.token}
                   lang={lang}
                   courses={bootstrap.courses}
                   teachers={bootstrap.teachers}
                   state={portalState}
-                  onRefresh={() => loadPortalState(session.token)}
+                  onRefresh={() => loadPortalState(activeSession.token)}
                 />
               )}
-              {session.role === 'guardian' && (
+              {activeSession.role === 'guardian' && (
                 <GuardianPortal
-                  token={session.token}
+                  token={activeSession.token}
                   lang={lang}
                   courses={bootstrap.courses}
                   packages={bootstrap.packages}
                   teachers={bootstrap.teachers}
                   state={portalState}
-                  onRefresh={() => loadPortalState(session.token)}
+                  onRefresh={() => loadPortalState(activeSession.token)}
                 />
               )}
-              {session.role === 'teacher' && (
+              {activeSession.role === 'teacher' && (
                 <TeacherPortal
-                  token={session.token}
-                  teacherId={session.actorId}
+                  token={activeSession.token}
+                  teacherId={activeSession.actorId}
                   lang={lang}
                   courses={bootstrap.courses}
                   packages={bootstrap.packages}
                   teachers={bootstrap.teachers}
                   state={portalState}
-                  onRefresh={() => loadPortalState(session.token)}
+                  onRefresh={() => loadPortalState(activeSession.token)}
                   onRefreshBootstrap={onRefreshBootstrap}
                 />
               )}
-              {session.role === 'admin' && (
+              {activeSession.role === 'admin' && (
                 <AdminPortal
-                  token={session.token}
+                  token={activeSession.token}
                   lang={lang}
                   bootstrap={bootstrap}
                   state={portalState}
@@ -593,7 +674,7 @@ export function PortalShell({
                     await onGoogleSignIn();
                   }}
                   onGoogleSignOut={onGoogleSignOut}
-                  onRefresh={() => loadPortalState(session.token)}
+                  onRefresh={() => loadPortalState(activeSession.token)}
                   onRefreshBootstrap={onRefreshBootstrap}
                 />
               )}
@@ -601,6 +682,15 @@ export function PortalShell({
           ) : null}
         </main>
       </div>
+
+      {activeSession.role !== 'admin' && (
+        <ChangePasswordModal
+          open={changePwOpen}
+          token={activeSession.token}
+          userEmail={activeSession.email}
+          onClose={() => setChangePwOpen(false)}
+        />
+      )}
     </div>
   );
 }

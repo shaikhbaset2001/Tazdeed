@@ -1,15 +1,19 @@
 # Tazdeed — One-Click Supabase ও Google Apps Script সেটআপ গাইডলাইন (বাংলা)
 
-**ডকুমেন্ট ভার্সন:** v1.2.0  
+**ডকুমেন্ট ভার্সন:** v1.3.0  
 **Single Source of Truth:** এই গাইডলাইন, Supabase SQL স্কিমা (`/supabase/schema.sql`), এবং Google Apps Script (`/automation/tazdeed-apps-script.gs`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & ব্র্যান্ড কিট** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
 
 ---
 
-## ১. এক নজরে পুরো আর্কিটেকচার
+## ১. এক নজরে পুরো আর্কিটেকচার ও URL রাউটিং
 
-- **Supabase (PostgreSQL):** Tazdeed ওয়েবসাইটের মূল লাইভ ডেটাবেজ (১৩টি খালি টেবিল, নিরাপদ RLS এবং অটোমেটিক `updated_at` ট্রিগার)।
+- **Supabase (PostgreSQL):** Tazdeed ওয়েবসাইটের মূল লাইভ ডেটাবেজ (১৪টি খালি টেবিল, নিরাপদ RLS এবং অটোমেটিক `updated_at` ট্রিগার)।
 - **Google Sheet + Apps Script:** অ্যাডমিনের দৈনন্দিন অপারেশনাল ড্যাশবোর্ড, `updated_at` ভিত্তিক টু-ওয়ে স্মার্ট সিংক, অটোমেটিক Google Drive JSON ব্যাকআপ এবং নতুন ট্রায়াল/ভর্তির ইমেইল অ্যালার্ট।
-- **নিরাপত্তা নীতি:** কোনো গোপন কী (`SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`) কখনোই কোডে বা গিটহাব রেপো-তে লেখা হয় না। ওয়েবসাইটের কী থাকে Vercel Environment Variables-এ, আর Apps Script-এর কী থাকে Google-এর এনক্রিপ্টেড **Script Properties**-এ।
+- **স্ট্যান্ডার্ড URL রাউটিং ও নিরাপত্তা:**
+  - `/` — পাবলিক একাডেমি ওয়েবসাইট (এখানে Admin-এর কোনো লিংক বা বাটন থাকে না)
+  - `/portal` (`/portal/student`, `/portal/guardian`, `/portal/teacher`) — ৩-রোল আসল ইমেইল ও পাসওয়ার্ড লগইন সিস্টেম
+  - `/admin` — শুধুমাত্র অ্যাডমিন ও ফাউন্ডারের জন্য আলাদা ডেডিকেটেড লগইন গেট (পাসকোড + Founder Google + ৫ বার ভুল চেষ্টায় ১৫ মিনিটের অটো-লক + ড্যাশবোর্ড থেকে পাসকোড পরিবর্তন)
+- **নিরাপত্তা নীতি:** কোনো গোপন কী (`SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`) কখনোই কোডে বা গিটহাব রেপো-তে লেখা হয় না। সব পাসওয়ার্ড ও পাসকোড সার্ভার-অনলি টেবিলে (`user_credentials`, `app_settings`) সল্টেড `scrypt` হ্যাশ হিসেবে থাকে এবং কখনোই Google Sheet বা Drive ব্যাকআপে এক্সপোর্ট হয় না।
 
 ---
 
@@ -19,7 +23,7 @@
 2. বাম মেনু থেকে **SQL Editor** → **New query**-এ ক্লিক করুন।
 3. Admin ড্যাশবোর্ডের **Supabase SQL** ট্যাব থেকে **Copy SQL** বাটনে ক্লিক করুন (অথবা রেপোর `/supabase/schema.sql` ফাইলটি কপি করুন)।
 4. SQL Editor-এ পুরো কোডটি পেস্ট করে **Run** চাপুন।
-   - এতে ১৩টি খালি টেবিল (`courses`, `packages`, `teachers`, `students`, `guardians`, `guardian_student_links`, `onboarding_requests`, `class_sessions`, `homework_tasks`, `progress_reports`, `payments`, `sync_logs`, `app_settings`), ইনডেক্স, `updated_at` অটো-ট্রিগার এবং Row-Level Security (RLS) তৈরি হয়ে যাবে।
+   - এতে ১৪টি খালি টেবিল (`courses`, `packages`, `teachers`, `students`, `guardians`, `guardian_student_links`, `onboarding_requests`, `class_sessions`, `homework_tasks`, `progress_reports`, `payments`, `sync_logs`, `app_settings`, `user_credentials`), ইনডেক্স, `updated_at` অটো-ট্রিগার এবং Row-Level Security (RLS) তৈরি হয়ে যাবে।
    - **বিশেষ সুবিধা:** এই SQL সম্পূর্ণ Idempotent—অর্থাৎ ভবিষ্যতে নতুন কলাম/টেবিল যোগ হলে একইভাবে আবার `Run` করলে আগের কোনো ডেটা মুছবে না।
 5. এবার **Project Settings → API** থেকে নিচের ২টি মান কপি করে রাখুন:
    - **Project URL** (`https://xxxxxxxx.supabase.co`)
@@ -62,7 +66,7 @@
    - কোডে কোনো কী না রেখেই এগুলো নিরাপদে Script Properties-এ সেভ হবে এবং সাথে সাথে কানেকশন টেস্ট হয়ে যাবে।
 2. **`2. Create / Update All 12 Tabs`**
    - এক ক্লিকেই সব ১২টি ট্যাব (`Courses`, `Packages`, `Teachers`, `Guardians`, `Students`, `Guardian_Links`, `Onboarding_Requests`, `Class_Sessions`, `Homework_Tasks`, `Progress_Reports`, `Payments`, `Sync_Logs`) তৈরি ও হেডার ফরম্যাট হয়ে যাবে।
-   - **গোপনীয়তা:** `app_settings` টেবিল (যেখানে অ্যাডমিন পাসকোড হ্যাশ থাকে) কখনোই Google Sheet-এ আনা হয় না।
+   - **গোপনীয়তা:** `app_settings` এবং `user_credentials` টেবিল (যেখানে অ্যাডমিন পাসকোড ও ইউজার পাসওয়ার্ডের এনক্রিপ্টেড হ্যাশ থাকে) কখনোই Google Sheet বা Drive ব্যাকআপে আনা হয় না।
 3. **`3. Smart Two-Way Sync (updated_at)`**
    - Supabase ও Google Sheet-এর প্রতিটি সারির `id` এবং `updated_at` সময় তুলনা করে।
    - যেদিকে শেষে এডিট হয়েছে, সেটিই জয়ী (Last-Write-Wins) হয়ে অন্য পাশে আপডেট হয়।

@@ -9,6 +9,7 @@ import type {
   HomeworkTask,
   OnboardingRequest,
   PaymentRecord,
+  PortalRole,
   ProgressReport,
   SiteSettings,
   Student,
@@ -20,12 +21,28 @@ import type {
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
+// ── Password & Passcode Hashing (scrypt + per-user random salt) ───────────────
+export function hashSecret(secret: string): { salt: string; hash: string } {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(secret, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+export function verifySecret(secret: string, salt: string, hash: string): boolean {
+  if (!secret || !salt || !hash) return false;
+  try {
+    const candidate = Buffer.from(crypto.scryptSync(secret, salt, 64).toString('hex'), 'hex');
+    const stored = Buffer.from(hash, 'hex');
+    if (candidate.length !== stored.length) return false;
+    return crypto.timingSafeEqual(candidate, stored);
+  } catch {
+    return false;
+  }
+}
+
+// ── Admin Passcode Local State ────────────────────────────────────────────────
 let claimedAdminSalt: string | null = null;
 let claimedAdminHash: string | null = null;
-
-function hashPasscode(passcode: string, salt: string): string {
-  return crypto.scryptSync(passcode, salt, 64).toString('hex');
-}
 
 export function getFounderAdminEmail(): string {
   return process.env.TAZDEED_ADMIN_EMAIL?.trim().toLowerCase() || 'contact.knltc@gmail.com';
@@ -41,15 +58,30 @@ export function isAdminClaimed(): boolean {
 
 export function claimAdminPasscode(passcode: string): boolean {
   if (isAdminClaimed()) return false;
-  if (!passcode || passcode.trim().length < 6) return false;
-  claimedAdminSalt = crypto.randomBytes(16).toString('hex');
-  claimedAdminHash = hashPasscode(passcode.trim(), claimedAdminSalt);
+  const clean = passcode.trim();
+  if (clean.length < 8) return false;
+  const { salt, hash } = hashSecret(clean);
+  claimedAdminSalt = salt;
+  claimedAdminHash = hash;
+  return true;
+}
+
+export function setLocalAdminPasscode(passcode: string): boolean {
+  const clean = passcode.trim();
+  if (clean.length < 8) return false;
+  const { salt, hash } = hashSecret(clean);
+  claimedAdminSalt = salt;
+  claimedAdminHash = hash;
   return true;
 }
 
 export function verifyAdminPasscode(passcode: string): boolean {
   const clean = passcode.trim();
   if (!clean) return false;
+  // Rotated / claimed hash takes precedence if set
+  if (claimedAdminSalt && claimedAdminHash) {
+    return verifySecret(clean, claimedAdminSalt, claimedAdminHash);
+  }
   const envPass = process.env.TAZDEED_ADMIN_PASSCODE?.trim();
   if (envPass) {
     const a = Buffer.from(clean);
@@ -57,13 +89,153 @@ export function verifyAdminPasscode(passcode: string): boolean {
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
-  if (!claimedAdminSalt || !claimedAdminHash) return false;
-  const candidate = Buffer.from(hashPasscode(clean, claimedAdminSalt), 'hex');
-  const stored = Buffer.from(claimedAdminHash, 'hex');
-  if (candidate.length !== stored.length) return false;
-  return crypto.timingSafeEqual(candidate, stored);
+  return false;
 }
 
+// ── Local User Credentials Store (Student / Guardian / Teacher) ───────────────
+export interface UserCredentialRecord {
+  id: string;
+  role: PortalRole;
+  actorId: string;
+  email: string;
+  salt: string;
+  hash: string;
+  mustChangePassword?: boolean;
+  updatedAt: string;
+}
+
+const localUserCredentials = new Map<string, UserCredentialRecord>();
+
+function credKey(role: PortalRole, actorId: string): string {
+  return `${role}:${actorId}`;
+}
+
+export function setLocalUserCredential(record: UserCredentialRecord): void {
+  localUserCredentials.set(credKey(record.role, record.actorId), {
+    ...record,
+    email: record.email.trim().toLowerCase(),
+  });
+}
+
+export function getLocalUserCredentialByActor(
+  role: PortalRole,
+  actorId: string
+): UserCredentialRecord | undefined {
+  return localUserCredentials.get(credKey(role, actorId));
+}
+
+export function getLocalUserCredentialByEmail(
+  role: PortalRole,
+  email: string
+): UserCredentialRecord | undefined {
+  const norm = email.trim().toLowerCase();
+  for (const rec of localUserCredentials.values()) {
+    if (rec.role === role && rec.email === norm) {
+      return rec;
+    }
+  }
+  return undefined;
+}
+
+export function deleteLocalUserCredential(role: PortalRole, actorId: string): void {
+  localUserCredentials.delete(credKey(role, actorId));
+}
+
+export function listLocalUserCredentials(): UserCredentialRecord[] {
+  return Array.from(localUserCredentials.values());
+}
+
+// ── Server-Side Brute-Force Rate Limiter & Auto-Lockout ───────────────────────
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+interface AuthAttemptBucket {
+  count: number;
+  firstFailedAt: number;
+  lockedUntil: number;
+}
+
+const authAttemptBuckets = new Map<string, AuthAttemptBucket>();
+
+function pruneExpiredAuthBuckets(now: number): void {
+  if (authAttemptBuckets.size < 200) return;
+  for (const [key, bucket] of authAttemptBuckets.entries()) {
+    const expiredLock = bucket.lockedUntil > 0 && now >= bucket.lockedUntil;
+    const expiredWindow = bucket.lockedUntil === 0 && now - bucket.firstFailedAt > FAILURE_WINDOW_MS;
+    if (expiredLock || expiredWindow) {
+      authAttemptBuckets.delete(key);
+    }
+  }
+}
+
+export function checkAuthLockout(key: string): {
+  locked: boolean;
+  retryAfterSeconds: number;
+  remainingAttempts: number;
+} {
+  const now = Date.now();
+  const bucket = authAttemptBuckets.get(key);
+  if (!bucket) {
+    return { locked: false, retryAfterSeconds: 0, remainingAttempts: MAX_FAILED_ATTEMPTS };
+  }
+  if (bucket.lockedUntil > now) {
+    return {
+      locked: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((bucket.lockedUntil - now) / 1000)),
+      remainingAttempts: 0,
+    };
+  }
+  if (bucket.lockedUntil > 0 || now - bucket.firstFailedAt > FAILURE_WINDOW_MS) {
+    authAttemptBuckets.delete(key);
+    return { locked: false, retryAfterSeconds: 0, remainingAttempts: MAX_FAILED_ATTEMPTS };
+  }
+  return {
+    locked: false,
+    retryAfterSeconds: 0,
+    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - bucket.count),
+  };
+}
+
+export function recordAuthFailure(key: string): {
+  locked: boolean;
+  retryAfterSeconds: number;
+  remainingAttempts: number;
+} {
+  const now = Date.now();
+  pruneExpiredAuthBuckets(now);
+  const existing = authAttemptBuckets.get(key);
+  let bucket: AuthAttemptBucket;
+
+  if (!existing || now - existing.firstFailedAt > FAILURE_WINDOW_MS || (existing.lockedUntil > 0 && now >= existing.lockedUntil)) {
+    bucket = { count: 1, firstFailedAt: now, lockedUntil: 0 };
+  } else {
+    bucket = { ...existing, count: existing.count + 1 };
+  }
+
+  if (bucket.count >= MAX_FAILED_ATTEMPTS) {
+    bucket.lockedUntil = now + LOCKOUT_DURATION_MS;
+    authAttemptBuckets.set(key, bucket);
+    return {
+      locked: true,
+      retryAfterSeconds: Math.ceil(LOCKOUT_DURATION_MS / 1000),
+      remainingAttempts: 0,
+    };
+  }
+
+  authAttemptBuckets.set(key, bucket);
+  return {
+    locked: false,
+    retryAfterSeconds: 0,
+    remainingAttempts: MAX_FAILED_ATTEMPTS - bucket.count,
+  };
+}
+
+export function clearAuthFailures(key: string): void {
+  authAttemptBuckets.delete(key);
+}
+
+// ── Session Tokens (HMAC-SHA256, Memory-Only on Client) ───────────────────────
 export function signSessionToken(payload: Omit<AuthSession, 'token'>): AuthSession {
   const body = Buffer.from(
     JSON.stringify({

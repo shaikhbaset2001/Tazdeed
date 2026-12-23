@@ -1,13 +1,13 @@
 -- =============================================================================
--- Tazdeed.com — One-Click Supabase PostgreSQL Schema (Empty Tables + RLS)
--- Schema Version: 1.1.0
+-- Tazdeed — One-Click Supabase PostgreSQL Schema (Empty Tables + RLS)
+-- Schema Version: 1.3.0
 -- Single Source of Truth: /supabase/schema.sql
 --
 -- Features:
 --   1. 100% Idempotent (safe to re-run anytime on future schema updates)
 --   2. Empty tables only (NO demo/seed rows inserted)
 --   3. Automatic `updated_at` UTC trigger on every table for Smart Two-Way Sync
---   4. Strict Row-Level Security (RLS) protecting private academy & billing data
+--   4. Strict Row-Level Security (RLS) protecting private academy, auth & billing data
 -- =============================================================================
 
 -- 1. Automatic `updated_at` trigger helper
@@ -212,7 +212,20 @@ create table if not exists public.app_settings (
   updated_at timestamptz not null default now()
 );
 
--- 6. Idempotent Migration Guards (safe when upgrading from v1.0 -> v1.1)
+-- Strictly server-only hashed portal passwords (NEVER exported to Sheets/Drive)
+create table if not exists public.user_credentials (
+  id text primary key,
+  role text not null check (role in ('student', 'guardian', 'teacher')),
+  actor_id text not null,
+  email text not null,
+  password_salt text not null,
+  password_hash text not null,
+  must_change_password boolean not null default false,
+  updated_at timestamptz not null default now(),
+  unique (role, actor_id)
+);
+
+-- 6. Idempotent Migration Guards (safe when upgrading from v1.0 / v1.1 -> v1.3)
 alter table public.guardian_student_links add column if not exists updated_at timestamptz not null default now();
 alter table public.progress_reports add column if not exists updated_at timestamptz not null default now();
 alter table public.sync_logs add column if not exists updated_at timestamptz not null default now();
@@ -230,6 +243,7 @@ create index if not exists idx_homework_student_status on public.homework_tasks 
 create index if not exists idx_reports_student_month on public.progress_reports (student_id, month_key);
 create index if not exists idx_payments_month_status on public.payments (month_key, status);
 create index if not exists idx_sync_logs_timestamp on public.sync_logs (timestamp desc);
+create index if not exists idx_user_credentials_role_email on public.user_credentials (role, email);
 
 -- 8. Attach `updated_at` Triggers to All Tables (Idempotent)
 drop trigger if exists trg_courses_updated_at on public.courses;
@@ -284,9 +298,13 @@ drop trigger if exists trg_app_settings_updated_at on public.app_settings;
 create trigger trg_app_settings_updated_at before insert or update on public.app_settings
   for each row execute function public.tazdeed_set_updated_at();
 
+drop trigger if exists trg_user_credentials_updated_at on public.user_credentials;
+create trigger trg_user_credentials_updated_at before insert or update on public.user_credentials
+  for each row execute function public.tazdeed_set_updated_at();
+
 -- 9. Row-Level Security (RLS)
 -- Only published catalog items are publicly readable; all private LMS, billing,
--- family, and app_settings tables are accessible strictly via server `service_role`.
+-- family, user_credentials, and app_settings tables are accessible strictly via server `service_role`.
 alter table public.courses enable row level security;
 alter table public.packages enable row level security;
 alter table public.teachers enable row level security;
@@ -300,6 +318,7 @@ alter table public.progress_reports enable row level security;
 alter table public.payments enable row level security;
 alter table public.sync_logs enable row level security;
 alter table public.app_settings enable row level security;
+alter table public.user_credentials enable row level security;
 
 drop policy if exists "Public read published courses" on public.courses;
 create policy "Public read published courses"

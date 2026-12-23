@@ -1,15 +1,16 @@
-import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AcademyBootstrapPayload,
   AuthSession,
   ClassSession,
   Course,
+  CredentialStatusItem,
   Guardian,
   GuardianStudentLink,
   HomeworkTask,
   OnboardingRequest,
   PaymentRecord,
+  PortalRole,
   PortalStatePayload,
   ProgressReport,
   SiteSettings,
@@ -22,13 +23,22 @@ import {
   claimAdminPasscode as claimLocalAdminPasscode,
   db,
   defaultSiteSettings,
+  deleteLocalUserCredential,
+  getLocalUserCredentialByActor,
+  getLocalUserCredentialByEmail,
   getSupabaseClient,
   hasAdminPasscodeEnv,
+  hashSecret,
   isAdminClaimed as isLocalAdminClaimed,
+  listLocalUserCredentials,
   localSiteSettings,
+  setLocalAdminPasscode,
   setLocalSiteSettings,
+  setLocalUserCredential,
   verifyAdminPasscode as verifyLocalAdminPasscode,
+  verifySecret,
   type AcademyDatabase,
+  type UserCredentialRecord,
 } from './store.js';
 
 let supabaseClientCache: SupabaseClient | null | undefined = undefined;
@@ -40,8 +50,29 @@ function getClient(): SupabaseClient | null {
   return supabaseClientCache;
 }
 
-function hashScrypt(passcode: string, salt: string): string {
-  return crypto.scryptSync(passcode, salt, 64).toString('hex');
+async function readFallbackCredMap(sb: SupabaseClient): Promise<Record<string, UserCredentialRecord>> {
+  try {
+    const { data, error } = await sb
+      .from('app_settings')
+      .select('value_json')
+      .eq('key', 'user_credentials_fallback')
+      .maybeSingle();
+    if (error || !data?.value_json || typeof data.value_json !== 'object') return {};
+    return data.value_json as Record<string, UserCredentialRecord>;
+  } catch {
+    return {};
+  }
+}
+
+async function writeFallbackCredMap(
+  sb: SupabaseClient,
+  map: Record<string, UserCredentialRecord>
+): Promise<void> {
+  await sb.from('app_settings').upsert({
+    key: 'user_credentials_fallback',
+    value_json: map,
+    updated_at: new Date().toISOString(),
+  });
 }
 
 // ── Row Mappers (Supabase snake_case <-> App camelCase) ───────────────────────
@@ -474,12 +505,11 @@ export const repo = {
   async claimAdminPasscode(passcode: string): Promise<boolean> {
     if (await this.isAdminClaimed()) return false;
     const clean = passcode.trim();
-    if (clean.length < 6) return false;
+    if (clean.length < 8) return false;
     const sb = getClient();
     if (!sb) return claimLocalAdminPasscode(clean);
     try {
-      const salt = crypto.randomBytes(16).toString('hex');
-      const hash = hashScrypt(clean, salt);
+      const { salt, hash } = hashSecret(clean);
       const { error } = await sb.from('app_settings').insert({
         key: 'admin_passcode_hash',
         value_json: { salt, hash },
@@ -492,30 +522,294 @@ export const repo = {
     }
   },
 
+  async setAdminPasscode(newPasscode: string): Promise<boolean> {
+    const clean = newPasscode.trim();
+    if (clean.length < 8) return false;
+    const sb = getClient();
+    if (!sb) return setLocalAdminPasscode(clean);
+    try {
+      const { salt, hash } = hashSecret(clean);
+      const { error } = await sb.from('app_settings').upsert({
+        key: 'admin_passcode_hash',
+        value_json: { salt, hash },
+        updated_at: new Date().toISOString(),
+      });
+      if (error) return setLocalAdminPasscode(clean);
+      return true;
+    } catch {
+      return setLocalAdminPasscode(clean);
+    }
+  },
+
   async verifyAdminPasscode(passcode: string): Promise<boolean> {
     const clean = passcode.trim();
     if (!clean) return false;
-    if (hasAdminPasscodeEnv()) {
-      return verifyLocalAdminPasscode(clean);
-    }
     const sb = getClient();
-    if (!sb) return verifyLocalAdminPasscode(clean);
+    if (sb) {
+      try {
+        const { data, error } = await sb
+          .from('app_settings')
+          .select('value_json')
+          .eq('key', 'admin_passcode_hash')
+          .maybeSingle();
+        if (!error && data?.value_json) {
+          const stored = data.value_json as { salt?: string; hash?: string };
+          if (stored.salt && stored.hash) {
+            return verifySecret(clean, stored.salt, stored.hash);
+          }
+        }
+      } catch {
+        // Fall through to env / local verification
+      }
+    }
+    return verifyLocalAdminPasscode(clean);
+  },
+
+  async setUserPassword(params: {
+    role: PortalRole;
+    actorId: string;
+    email: string;
+    password: string;
+    mustChangePassword?: boolean;
+  }): Promise<void> {
+    const cleanPassword = params.password.trim();
+    if (cleanPassword.length < 8) {
+      throw new Error('Password must be at least 8 characters.');
+    }
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const { salt, hash } = hashSecret(cleanPassword);
+    const now = new Date().toISOString();
+    const id = `${params.role}:${params.actorId}`;
+    const record: UserCredentialRecord = {
+      id,
+      role: params.role,
+      actorId: params.actorId,
+      email: normalizedEmail,
+      salt,
+      hash,
+      mustChangePassword: Boolean(params.mustChangePassword),
+      updatedAt: now,
+    };
+
+    const sb = getClient();
+    if (!sb) {
+      setLocalUserCredential(record);
+      return;
+    }
+
+    try {
+      const { error } = await sb.from('user_credentials').upsert(
+        {
+          id,
+          role: params.role,
+          actor_id: params.actorId,
+          email: normalizedEmail,
+          password_salt: salt,
+          password_hash: hash,
+          must_change_password: Boolean(params.mustChangePassword),
+          updated_at: now,
+        },
+        { onConflict: 'role,actor_id' }
+      );
+      if (!error) return;
+      // Graceful fallback to app_settings if user_credentials table hasn't been created yet
+      const map = await readFallbackCredMap(sb);
+      map[id] = record;
+      await writeFallbackCredMap(sb, map);
+    } catch {
+      const map = await readFallbackCredMap(sb);
+      map[id] = record;
+      await writeFallbackCredMap(sb, map);
+    }
+  },
+
+  async verifyUserPassword(
+    role: PortalRole,
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; actorId?: string; mustChangePassword?: boolean }> {
+    const normEmail = email.trim().toLowerCase();
+    const cleanPass = password.trim();
+    if (!normEmail || !cleanPass) return { ok: false };
+
+    const sb = getClient();
+    if (!sb) {
+      const rec = getLocalUserCredentialByEmail(role, normEmail);
+      if (!rec) return { ok: false };
+      if (!verifySecret(cleanPass, rec.salt, rec.hash)) return { ok: false };
+      return { ok: true, actorId: rec.actorId, mustChangePassword: rec.mustChangePassword };
+    }
+
     try {
       const { data, error } = await sb
-        .from('app_settings')
-        .select('value_json')
-        .eq('key', 'admin_passcode_hash')
+        .from('user_credentials')
+        .select('actor_id, password_salt, password_hash, must_change_password')
+        .eq('role', role)
+        .eq('email', normEmail)
         .maybeSingle();
-      if (error) return verifyLocalAdminPasscode(clean);
-      const stored = data?.value_json as { salt?: string; hash?: string } | undefined;
-      if (!stored?.salt || !stored?.hash) return verifyLocalAdminPasscode(clean);
-      const candidateBuf = Buffer.from(hashScrypt(clean, stored.salt), 'hex');
-      const storedBuf = Buffer.from(stored.hash, 'hex');
-      if (candidateBuf.length !== storedBuf.length) return false;
-      return crypto.timingSafeEqual(candidateBuf, storedBuf);
+      if (!error) {
+        if (data && data.password_salt && data.password_hash) {
+          const ok = verifySecret(cleanPass, String(data.password_salt), String(data.password_hash));
+          if (ok) {
+            return {
+              ok: true,
+              actorId: String(data.actor_id),
+              mustChangePassword: Boolean(data.must_change_password),
+            };
+          }
+          return { ok: false };
+        }
+        // Check fallback map in case credentials were stored before running v1.3.0 migration
+        const map = await readFallbackCredMap(sb);
+        const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
+        if (fb && verifySecret(cleanPass, fb.salt, fb.hash)) {
+          return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
+        }
+        return { ok: false };
+      }
+      const map = await readFallbackCredMap(sb);
+      const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
+      if (!fb || !verifySecret(cleanPass, fb.salt, fb.hash)) return { ok: false };
+      return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
     } catch {
-      return verifyLocalAdminPasscode(clean);
+      const map = await readFallbackCredMap(sb);
+      const fb = Object.values(map).find((r) => r.role === role && r.email === normEmail);
+      if (!fb || !verifySecret(cleanPass, fb.salt, fb.hash)) return { ok: false };
+      return { ok: true, actorId: fb.actorId, mustChangePassword: fb.mustChangePassword };
     }
+  },
+
+  async verifyUserPasswordByActor(
+    role: PortalRole,
+    actorId: string,
+    password: string
+  ): Promise<boolean> {
+    const cleanPass = password.trim();
+    if (!cleanPass) return false;
+    const id = `${role}:${actorId}`;
+
+    const sb = getClient();
+    if (!sb) {
+      const rec = getLocalUserCredentialByActor(role, actorId);
+      if (!rec) return false;
+      return verifySecret(cleanPass, rec.salt, rec.hash);
+    }
+
+    try {
+      const { data, error } = await sb
+        .from('user_credentials')
+        .select('password_salt, password_hash')
+        .eq('role', role)
+        .eq('actor_id', actorId)
+        .maybeSingle();
+      if (!error && data?.password_salt && data?.password_hash) {
+        return verifySecret(cleanPass, String(data.password_salt), String(data.password_hash));
+      }
+      const map = await readFallbackCredMap(sb);
+      const fb = map[id];
+      if (!fb) return false;
+      return verifySecret(cleanPass, fb.salt, fb.hash);
+    } catch {
+      const map = await readFallbackCredMap(sb);
+      const fb = map[id];
+      if (!fb) return false;
+      return verifySecret(cleanPass, fb.salt, fb.hash);
+    }
+  },
+
+  async syncUserCredentialEmail(role: PortalRole, actorId: string, newEmail: string): Promise<void> {
+    const normEmail = newEmail.trim().toLowerCase();
+    const id = `${role}:${actorId}`;
+    const sb = getClient();
+    if (!sb) {
+      const existing = getLocalUserCredentialByActor(role, actorId);
+      if (existing) {
+        setLocalUserCredential({ ...existing, email: normEmail, updatedAt: new Date().toISOString() });
+      }
+      return;
+    }
+    try {
+      await sb
+        .from('user_credentials')
+        .update({ email: normEmail, updated_at: new Date().toISOString() })
+        .eq('role', role)
+        .eq('actor_id', actorId);
+      const map = await readFallbackCredMap(sb);
+      if (map[id]) {
+        map[id] = { ...map[id], email: normEmail, updatedAt: new Date().toISOString() };
+        await writeFallbackCredMap(sb, map);
+      }
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async deleteUserCredential(role: PortalRole, actorId: string): Promise<void> {
+    const id = `${role}:${actorId}`;
+    const sb = getClient();
+    if (!sb) {
+      deleteLocalUserCredential(role, actorId);
+      return;
+    }
+    try {
+      await sb.from('user_credentials').delete().eq('role', role).eq('actor_id', actorId);
+      const map = await readFallbackCredMap(sb);
+      if (map[id]) {
+        delete map[id];
+        await writeFallbackCredMap(sb, map);
+      }
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  async listCredentialStatus(): Promise<CredentialStatusItem[]> {
+    const sb = getClient();
+    if (!sb) {
+      return listLocalUserCredentials().map((r) => ({
+        role: r.role,
+        actorId: r.actorId,
+        hasPassword: true,
+        updatedAt: r.updatedAt,
+      }));
+    }
+    const merged = new Map<string, CredentialStatusItem>();
+    try {
+      const { data, error } = await sb
+        .from('user_credentials')
+        .select('role, actor_id, updated_at');
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          const role = row.role as PortalRole;
+          const actorId = String(row.actor_id);
+          merged.set(`${role}:${actorId}`, {
+            role,
+            actorId,
+            hasPassword: true,
+            updatedAt: String(row.updated_at || new Date().toISOString()),
+          });
+        }
+      }
+    } catch {
+      // Ignore if table not yet migrated
+    }
+    try {
+      const map = await readFallbackCredMap(sb);
+      for (const rec of Object.values(map)) {
+        const key = `${rec.role}:${rec.actorId}`;
+        if (!merged.has(key)) {
+          merged.set(key, {
+            role: rec.role,
+            actorId: rec.actorId,
+            hasPassword: true,
+            updatedAt: rec.updatedAt,
+          });
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return Array.from(merged.values());
   },
 
   async getSiteSettings(): Promise<SiteSettings> {

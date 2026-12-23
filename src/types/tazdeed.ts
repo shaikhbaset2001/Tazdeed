@@ -28,7 +28,16 @@ export interface LanguageMeta {
   dir: 'ltr' | 'rtl';
 }
 
-export type UserRole = 'admin' | 'teacher' | 'student' | 'guardian';
+export type PortalRole = 'student' | 'guardian' | 'teacher';
+
+export type UserRole = 'admin' | PortalRole;
+
+export interface CredentialStatusItem {
+  role: PortalRole;
+  actorId: string;
+  hasPassword: boolean;
+  updatedAt: string;
+}
 
 export type OnboardingFlowType =
   | 'trial_then_subscribe'

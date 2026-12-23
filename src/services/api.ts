@@ -2,8 +2,10 @@ import type {
   AcademyBootstrapPayload,
   AuthSession,
   Course,
+  CredentialStatusItem,
   OnboardingFlowType,
   OnboardingRequest,
+  PortalRole,
   PortalStatePayload,
   SiteSettings,
   Teacher,
@@ -11,6 +13,24 @@ import type {
   UserRole,
   WeeklySlot,
 } from '../types/tazdeed';
+
+export class ApiError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+  remainingAttempts?: number;
+
+  constructor(
+    message: string,
+    status: number,
+    meta?: { retryAfterSeconds?: number; remainingAttempts?: number }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.remainingAttempts = meta?.remainingAttempts;
+  }
+}
 
 async function apiJson<T>(
   url: string,
@@ -25,9 +45,16 @@ async function apiJson<T>(
     headers.Authorization = `Bearer ${token}`;
   }
   const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    retryAfterSeconds?: number;
+    remainingAttempts?: number;
+  };
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, {
+      retryAfterSeconds: data.retryAfterSeconds,
+      remainingAttempts: data.remainingAttempts,
+    });
   }
   return data as T;
 }
@@ -43,13 +70,6 @@ export const tazdeedApi = {
     );
   },
 
-  getPersonas: () =>
-    apiJson<{
-      teachers: Array<{ id: string; name: string; email: string }>;
-      students: Array<{ id: string; name: string; email: string }>;
-      guardians: Array<{ id: string; name: string; email: string }>;
-    }>('/api/auth/personas'),
-
   claimAdmin: (passcode: string) =>
     apiJson<{ session: AuthSession }>('/api/auth/admin-claim', {
       method: 'POST',
@@ -58,8 +78,8 @@ export const tazdeedApi = {
 
   login: (payload: {
     role: UserRole;
-    actorId?: string;
     email?: string;
+    password?: string;
     passcode?: string;
     googleAccessToken?: string;
   }) =>
@@ -73,11 +93,42 @@ export const tazdeedApi = {
     email: string;
     whatsapp: string;
     timezone: string;
+    password: string;
   }) =>
     apiJson<{ session: AuthSession }>('/api/auth/register-guardian', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  changePassword: (token: string, payload: { currentPassword: string; newPassword: string }) =>
+    apiJson<{ updated: boolean }>(
+      '/api/auth/change-password',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  changeAdminPasscode: (
+    token: string,
+    payload: { currentPasscode?: string; newPasscode: string; googleAccessToken?: string }
+  ) =>
+    apiJson<{ updated: boolean }>(
+      '/api/admin/change-passcode',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  getCredentialStatuses: (token: string) =>
+    apiJson<{ statuses: CredentialStatusItem[] }>('/api/admin/credentials-status', {}, token),
+
+  adminSetUserPassword: (
+    token: string,
+    payload: { role: PortalRole; actorId: string; newPassword: string }
+  ) =>
+    apiJson<{ updated: boolean; email: string }>(
+      '/api/admin/set-user-password',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
 
   submitOnboarding: (payload: {
     flowType: OnboardingFlowType;
@@ -106,9 +157,21 @@ export const tazdeedApi = {
 
   addGuardianChild: (
     token: string,
-    payload: { fullName: string; age: number; courseId: string; packageId: string; teacherId: string }
+    payload: {
+      fullName: string;
+      age: number;
+      courseId: string;
+      packageId: string;
+      teacherId: string;
+      email?: string;
+      password?: string;
+    }
   ) =>
-    apiJson('/api/guardian/children', { method: 'POST', body: JSON.stringify(payload) }, token),
+    apiJson<{ student: { id: string; email: string; fullName: string } }>(
+      '/api/guardian/children',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
 
   bookGuardianSession: (
     token: string,
@@ -234,6 +297,7 @@ export const tazdeedApi = {
       specialties?: string[];
       timezone?: string;
       avatarUrl?: string;
+      initialPassword?: string;
     }
   ) => apiJson<{ teacher: Teacher }>('/api/admin/teachers', { method: 'POST', body: JSON.stringify(payload) }, token),
 

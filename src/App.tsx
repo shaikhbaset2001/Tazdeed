@@ -15,14 +15,41 @@ import type {
   AuthSession,
   Course,
   LanguageCode,
+  PortalRole,
   TuitionPackage,
-  UserRole,
 } from './types/tazdeed';
+
+type AppRoute =
+  | { zone: 'public' }
+  | { zone: 'portal'; role: PortalRole }
+  | { zone: 'admin' };
+
+function parseAppRoute(pathname: string): { route: AppRoute; needsNormalize: boolean } {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/admin' || clean.startsWith('/admin/')) {
+    return { route: { zone: 'admin' }, needsNormalize: clean !== '/admin' };
+  }
+  if (clean === '/portal/student') {
+    return { route: { zone: 'portal', role: 'student' }, needsNormalize: false };
+  }
+  if (clean === '/portal/guardian') {
+    return { route: { zone: 'portal', role: 'guardian' }, needsNormalize: false };
+  }
+  if (clean === '/portal/teacher') {
+    return { route: { zone: 'portal', role: 'teacher' }, needsNormalize: false };
+  }
+  if (clean === '/portal' || clean === '/login') {
+    return { route: { zone: 'portal', role: 'guardian' }, needsNormalize: clean === '/login' };
+  }
+  if (clean === '/') {
+    return { route: { zone: 'public' }, needsNormalize: false };
+  }
+  return { route: { zone: 'public' }, needsNormalize: true };
+}
 
 export default function App() {
   const [lang, setLang] = useState<LanguageCode>('en');
-  const [view, setView] = useState<'public' | 'portal'>('public');
-  const [portalDefaultRole, setPortalDefaultRole] = useState<UserRole>('guardian');
+  const [route, setRoute] = useState<AppRoute>(() => parseAppRoute(window.location.pathname).route);
   const [bootstrap, setBootstrap] = useState<AcademyBootstrapPayload | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -35,6 +62,44 @@ export default function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardCourse, setWizardCourse] = useState<Course | undefined>(undefined);
   const [wizardPkg, setWizardPkg] = useState<TuitionPackage | undefined>(undefined);
+
+  const navigate = useCallback((path: string, replace = false) => {
+    const parsed = parseAppRoute(path);
+    const targetPath =
+      parsed.route.zone === 'admin'
+        ? '/admin'
+        : parsed.route.zone === 'portal'
+          ? `/portal/${parsed.route.role}`
+          : '/';
+    if (window.location.pathname !== targetPath) {
+      if (replace) {
+        window.history.replaceState(null, '', targetPath);
+      } else {
+        window.history.pushState(null, '', targetPath);
+      }
+    }
+    setRoute(parsed.route);
+  }, []);
+
+  // Normalize unknown/alias routes on initial mount and sync browser Back/Forward
+  useEffect(() => {
+    const initial = parseAppRoute(window.location.pathname);
+    if (initial.needsNormalize) {
+      const normalized =
+        initial.route.zone === 'admin'
+          ? '/admin'
+          : initial.route.zone === 'portal'
+            ? `/portal/${initial.route.role}`
+            : '/';
+      window.history.replaceState(null, '', normalized);
+    }
+
+    const onPopState = () => {
+      setRoute(parseAppRoute(window.location.pathname).route);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Sync document direction & lang attribute across all 21 languages (including 5 RTL scripts)
   useEffect(() => {
@@ -85,6 +150,16 @@ export default function App() {
     setGoogleEmail(null);
   };
 
+  const handleSessionChange = useCallback(
+    (next: AuthSession | null) => {
+      setSession(next);
+      if (next && next.role !== 'admin') {
+        navigate(`/portal/${next.role}`, true);
+      }
+    },
+    [navigate]
+  );
+
   if (bootError) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center p-6">
@@ -119,21 +194,23 @@ export default function App() {
     );
   }
 
-  if (view === 'portal') {
+  if (route.zone === 'admin' || route.zone === 'portal') {
     return (
       <PortalShell
+        mode={route.zone}
         lang={lang}
         onChangeLang={setLang}
         bootstrap={bootstrap}
-        initialRole={portalDefaultRole}
+        initialRole={route.zone === 'portal' ? route.role : 'guardian'}
         session={session}
         googleToken={googleToken}
         googleEmail={googleEmail}
-        onSessionChange={setSession}
+        onSessionChange={handleSessionChange}
+        onSelectRoleRoute={(role) => navigate(`/portal/${role}`, true)}
         onGoogleSignIn={handleGoogleSignIn}
         onGoogleSignOut={handleGoogleSignOut}
         onRefreshBootstrap={loadBootstrap}
-        onBackHome={() => setView('public')}
+        onBackHome={() => navigate('/')}
       />
     );
   }
@@ -152,10 +229,7 @@ export default function App() {
           setWizardPkg(pkg);
           setWizardOpen(true);
         }}
-        onOpenPortal={(role) => {
-          if (role) setPortalDefaultRole(role);
-          setView('portal');
-        }}
+        onOpenPortal={(role) => navigate(role ? `/portal/${role}` : '/portal/guardian')}
       />
 
       <OnboardingWizard

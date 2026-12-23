@@ -5,6 +5,7 @@ import type {
   Course,
   OnboardingFlowType,
   OnboardingRequest,
+  PortalRole,
   SiteSettings,
   Student,
   Teacher,
@@ -13,7 +14,10 @@ import type {
 } from '../src/types/tazdeed.js';
 import { repo } from './repo.js';
 import {
+  checkAuthLockout,
+  clearAuthFailures,
   getFounderAdminEmail,
+  recordAuthFailure,
   sanitizeExternalUrl,
   signSessionToken,
   verifySessionToken,
@@ -21,6 +25,32 @@ import {
 
 interface AuthedRequest extends Request {
   session?: Omit<AuthSession, 'token'>;
+}
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  if (Array.isArray(fwd) && fwd[0]) {
+    return fwd[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+async function verifyFounderGoogleToken(googleAccessToken: string): Promise<boolean> {
+  if (!googleAccessToken) return false;
+  const founderEmail = getFounderAdminEmail();
+  try {
+    const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${googleAccessToken}` },
+    });
+    if (!userInfoRes.ok) return false;
+    const info = (await userInfoRes.json()) as { email?: string; email_verified?: boolean };
+    return Boolean(info.email_verified && info.email?.toLowerCase() === founderEmail);
+  } catch {
+    return false;
+  }
 }
 
 const VALID_FLOWS: OnboardingFlowType[] = [
@@ -85,24 +115,22 @@ export function createApiApp(): Express {
     })
   );
 
-  app.get(
-    '/api/auth/personas',
-    asyncHandler(async (_req, res) => {
-      const snap = await repo.getSnapshot();
-      res.json({
-        teachers: snap.teachers.map((t) => ({ id: t.id, name: t.name, email: t.email })),
-        students: snap.students.map((s) => ({ id: s.id, name: s.fullName, email: s.email })),
-        guardians: snap.guardians.map((g) => ({ id: g.id, name: g.fullName, email: g.email })),
-      });
-    })
-  );
-
   app.post(
     '/api/auth/admin-claim',
     asyncHandler(async (req, res) => {
-      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
-      if (passcode.trim().length < 6) {
-        res.status(400).json({ error: 'Admin passcode must be at least 6 characters.' });
+      const ip = getClientIp(req);
+      const lockState = checkAuthLockout(`admin:${ip}`);
+      if (lockState.locked) {
+        res.status(429).json({
+          error: `Too many attempts. Please try again in ${Math.ceil(lockState.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: lockState.retryAfterSeconds,
+        });
+        return;
+      }
+
+      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+      if (passcode.length < 8) {
+        res.status(400).json({ error: 'Admin passcode must be at least 8 characters.' });
         return;
       }
       const ok = await repo.claimAdminPasscode(passcode);
@@ -110,6 +138,7 @@ export function createApiApp(): Express {
         res.status(409).json({ error: 'Admin passcode is already configured.' });
         return;
       }
+      clearAuthFailures(`admin:${ip}`);
       const session = signSessionToken({
         role: 'admin',
         actorId: 'admin_founder',
@@ -129,93 +158,120 @@ export function createApiApp(): Express {
         return;
       }
 
+      const ip = getClientIp(req);
+
       if (role === 'admin') {
+        const lockKey = `admin:${ip}`;
+        const lockState = checkAuthLockout(lockKey);
+        if (lockState.locked) {
+          res.status(429).json({
+            error: `Admin sign-in is temporarily locked after repeated failed attempts. Try again in ${Math.ceil(lockState.retryAfterSeconds / 60)} minute(s).`,
+            retryAfterSeconds: lockState.retryAfterSeconds,
+          });
+          return;
+        }
+
         const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
         const googleAccessToken =
           typeof req.body?.googleAccessToken === 'string' ? req.body.googleAccessToken.trim() : '';
-        const validPass = await repo.verifyAdminPasscode(passcode);
-        const founderEmail = getFounderAdminEmail();
-
-        let validFounderGoogle = false;
-        if (!validPass && googleAccessToken) {
-          try {
-            const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-              headers: { Authorization: `Bearer ${googleAccessToken}` },
-            });
-            if (userInfoRes.ok) {
-              const info = (await userInfoRes.json()) as { email?: string; email_verified?: boolean };
-              if (info.email_verified && info.email?.toLowerCase() === founderEmail) {
-                validFounderGoogle = true;
-              }
-            }
-          } catch {
-            validFounderGoogle = false;
-          }
-        }
+        const validPass = passcode ? await repo.verifyAdminPasscode(passcode) : false;
+        const validFounderGoogle = !validPass && googleAccessToken
+          ? await verifyFounderGoogleToken(googleAccessToken)
+          : false;
 
         if (!validPass && !validFounderGoogle) {
-          res.status(401).json({ error: 'Invalid admin credentials.' });
+          const failState = recordAuthFailure(lockKey);
+          if (failState.locked) {
+            res.status(429).json({
+              error: `Too many failed sign-in attempts. Admin access is locked for ${Math.ceil(failState.retryAfterSeconds / 60)} minutes.`,
+              retryAfterSeconds: failState.retryAfterSeconds,
+            });
+            return;
+          }
+          res.status(401).json({
+            error: `Invalid admin credentials. ${failState.remainingAttempts} attempt(s) remaining before temporary lockout.`,
+            remainingAttempts: failState.remainingAttempts,
+          });
           return;
         }
+
+        clearAuthFailures(lockKey);
         const session = signSessionToken({
           role: 'admin',
           actorId: 'admin_founder',
           displayName: 'Academy Admin',
-          email: founderEmail,
+          email: getFounderAdminEmail(),
         });
         res.json({ session });
         return;
       }
 
-      const snap = await repo.getSnapshot();
-      const actorId = typeof req.body?.actorId === 'string' ? req.body.actorId : '';
+      const portalRole = role as PortalRole;
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-      if (role === 'teacher') {
-        const teacher = snap.teachers.find((t) => t.id === actorId || t.email.toLowerCase() === email);
-        if (!teacher) {
-          res.status(404).json({ error: 'Teacher account not found.' });
-          return;
-        }
-        res.json({
-          session: signSessionToken({
-            role: 'teacher',
-            actorId: teacher.id,
-            displayName: teacher.name,
-            email: teacher.email,
-          }),
+      if (!email || !email.includes('@') || !password.trim()) {
+        res.status(400).json({ error: 'Valid email address and password are required.' });
+        return;
+      }
+
+      const lockKey = `portal:${ip}:${portalRole}:${email}`;
+      const lockState = checkAuthLockout(lockKey);
+      if (lockState.locked) {
+        res.status(429).json({
+          error: `Too many failed sign-in attempts. Please wait ${Math.ceil(lockState.retryAfterSeconds / 60)} minute(s) before trying again.`,
+          retryAfterSeconds: lockState.retryAfterSeconds,
         });
         return;
       }
 
-      if (role === 'guardian') {
-        const guardian = snap.guardians.find((g) => g.id === actorId || g.email.toLowerCase() === email);
-        if (!guardian) {
-          res.status(404).json({ error: 'Guardian account not found.' });
+      const verified = await repo.verifyUserPassword(portalRole, email, password);
+      const snap = await repo.getSnapshot();
+
+      let actor: { id: string; displayName: string; email: string } | null = null;
+      if (verified.ok) {
+        if (portalRole === 'teacher') {
+          const t = snap.teachers.find(
+            (x) => (verified.actorId && x.id === verified.actorId) || x.email.toLowerCase() === email
+          );
+          if (t) actor = { id: t.id, displayName: t.name, email: t.email };
+        } else if (portalRole === 'guardian') {
+          const g = snap.guardians.find(
+            (x) => (verified.actorId && x.id === verified.actorId) || x.email.toLowerCase() === email
+          );
+          if (g) actor = { id: g.id, displayName: g.fullName, email: g.email };
+        } else {
+          const s = snap.students.find(
+            (x) => (verified.actorId && x.id === verified.actorId) || x.email.toLowerCase() === email
+          );
+          if (s) actor = { id: s.id, displayName: s.fullName, email: s.email };
+        }
+      }
+
+      if (!verified.ok || !actor) {
+        const failState = recordAuthFailure(lockKey);
+        if (failState.locked) {
+          res.status(429).json({
+            error: `Too many failed sign-in attempts. Please wait ${Math.ceil(failState.retryAfterSeconds / 60)} minutes before trying again.`,
+            retryAfterSeconds: failState.retryAfterSeconds,
+          });
           return;
         }
-        res.json({
-          session: signSessionToken({
-            role: 'guardian',
-            actorId: guardian.id,
-            displayName: guardian.fullName,
-            email: guardian.email,
-          }),
+        // Uniform generic error prevents email/account enumeration
+        res.status(401).json({
+          error: 'Invalid email or password.',
+          remainingAttempts: failState.remainingAttempts,
         });
         return;
       }
 
-      const student = snap.students.find((s) => s.id === actorId || s.email.toLowerCase() === email);
-      if (!student) {
-        res.status(404).json({ error: 'Student account not found.' });
-        return;
-      }
+      clearAuthFailures(lockKey);
       res.json({
         session: signSessionToken({
-          role: 'student',
-          actorId: student.id,
-          displayName: student.fullName,
-          email: student.email,
+          role: portalRole,
+          actorId: actor.id,
+          displayName: actor.displayName,
+          email: actor.email,
         }),
       });
     })
@@ -228,25 +284,44 @@ export function createApiApp(): Express {
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       const whatsapp = typeof req.body?.whatsapp === 'string' ? req.body.whatsapp.trim() : '';
       const timezone = typeof req.body?.timezone === 'string' ? req.body.timezone.trim() : 'UTC';
+      const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
       if (!fullName || !email || !email.includes('@')) {
         res.status(400).json({ error: 'Valid full name and email are required.' });
         return;
       }
-      const snap = await repo.getSnapshot();
-      let guardian = snap.guardians.find((g) => g.email.toLowerCase() === email);
-      if (!guardian) {
-        guardian = {
-          id: makeId('grd'),
-          fullName,
-          email,
-          whatsapp: whatsapp || 'Not provided',
-          timezone,
-          preferredLanguage: 'en',
-          billingEmail: email,
-          updatedAt: new Date().toISOString(),
-        };
-        await repo.upsertGuardian(guardian);
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Password must be at least 8 characters.' });
+        return;
       }
+
+      const snap = await repo.getSnapshot();
+      const existing = snap.guardians.find((g) => g.email.toLowerCase() === email);
+      if (existing) {
+        res.status(409).json({
+          error: 'A Guardian account with this email already exists. Please sign in instead.',
+        });
+        return;
+      }
+
+      const guardian = {
+        id: makeId('grd'),
+        fullName,
+        email,
+        whatsapp: whatsapp || 'Not provided',
+        timezone,
+        preferredLanguage: 'en' as const,
+        billingEmail: email,
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.upsertGuardian(guardian);
+      await repo.setUserPassword({
+        role: 'guardian',
+        actorId: guardian.id,
+        email: guardian.email,
+        password,
+      });
+
       const session = signSessionToken({
         role: 'guardian',
         actorId: guardian.id,
@@ -254,6 +329,138 @@ export function createApiApp(): Express {
         email: guardian.email,
       });
       res.status(201).json({ session, guardian });
+    })
+  );
+
+  app.post(
+    '/api/auth/change-password',
+    requireAuth(['student', 'guardian', 'teacher']),
+    asyncHandler(async (req, res) => {
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword.trim() : '';
+      const newPassword =
+        typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+      if (!currentPassword) {
+        res.status(400).json({ error: 'Current password is required.' });
+        return;
+      }
+      if (newPassword.length < 8) {
+        res.status(400).json({ error: 'New password must be at least 8 characters.' });
+        return;
+      }
+
+      const portalRole = req.session!.role as PortalRole;
+      const valid = await repo.verifyUserPasswordByActor(
+        portalRole,
+        req.session!.actorId,
+        currentPassword
+      );
+      if (!valid) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+
+      await repo.setUserPassword({
+        role: portalRole,
+        actorId: req.session!.actorId,
+        email: req.session!.email,
+        password: newPassword,
+        mustChangePassword: false,
+      });
+      res.json({ updated: true });
+    })
+  );
+
+  app.post(
+    '/api/admin/change-passcode',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const currentPasscode =
+        typeof req.body?.currentPasscode === 'string' ? req.body.currentPasscode.trim() : '';
+      const newPasscode =
+        typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.trim() : '';
+      const googleAccessToken =
+        typeof req.body?.googleAccessToken === 'string' ? req.body.googleAccessToken.trim() : '';
+
+      if (newPasscode.length < 8) {
+        res.status(400).json({ error: 'New admin passcode must be at least 8 characters.' });
+        return;
+      }
+
+      const claimed = await repo.isAdminClaimed();
+      if (claimed) {
+        const validCurrent = currentPasscode
+          ? await repo.verifyAdminPasscode(currentPasscode)
+          : false;
+        const validGoogle = !validCurrent && googleAccessToken
+          ? await verifyFounderGoogleToken(googleAccessToken)
+          : false;
+        if (!validCurrent && !validGoogle) {
+          res.status(401).json({ error: 'Current admin passcode is incorrect.' });
+          return;
+        }
+      }
+
+      const ok = await repo.setAdminPasscode(newPasscode);
+      if (!ok) {
+        res.status(400).json({ error: 'Unable to update admin passcode.' });
+        return;
+      }
+      res.json({ updated: true });
+    })
+  );
+
+  app.get(
+    '/api/admin/credentials-status',
+    requireAuth(['admin']),
+    asyncHandler(async (_req, res) => {
+      const statuses = await repo.listCredentialStatus();
+      res.json({ statuses });
+    })
+  );
+
+  app.post(
+    '/api/admin/set-user-password',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const role = req.body?.role as PortalRole;
+      const actorId = typeof req.body?.actorId === 'string' ? req.body.actorId.trim() : '';
+      const newPassword =
+        typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+      if (!['student', 'guardian', 'teacher'].includes(role) || !actorId) {
+        res.status(400).json({ error: 'Valid role and user ID are required.' });
+        return;
+      }
+      if (newPassword.length < 8) {
+        res.status(400).json({ error: 'Password must be at least 8 characters.' });
+        return;
+      }
+
+      const snap = await repo.getSnapshot();
+      let email = '';
+      if (role === 'teacher') {
+        email = snap.teachers.find((t) => t.id === actorId)?.email || '';
+      } else if (role === 'guardian') {
+        email = snap.guardians.find((g) => g.id === actorId)?.email || '';
+      } else {
+        email = snap.students.find((s) => s.id === actorId)?.email || '';
+      }
+
+      if (!email) {
+        res.status(404).json({ error: 'Target user account not found.' });
+        return;
+      }
+
+      await repo.setUserPassword({
+        role,
+        actorId,
+        email,
+        password: newPassword,
+        mustChangePassword: true,
+      });
+      res.json({ updated: true, email });
     })
   );
 
@@ -364,19 +571,29 @@ export function createApiApp(): Express {
       const courseId = typeof req.body?.courseId === 'string' ? req.body.courseId : snap.courses[0]?.id || '';
       const packageId = typeof req.body?.packageId === 'string' ? req.body.packageId : snap.packages[0]?.id || '';
       const teacherId = typeof req.body?.teacherId === 'string' ? req.body.teacherId : snap.teachers[0]?.id || '';
+      const customEmail =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const studentPassword =
+        typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
       if (!fullName || !Number.isFinite(age) || age < 3 || age > 100) {
         res.status(400).json({ error: 'Valid child full name and age are required.' });
         return;
       }
+      if (studentPassword && studentPassword.length < 8) {
+        res.status(400).json({ error: 'Student login password must be at least 8 characters.' });
+        return;
+      }
       const pkg = snap.packages.find((p) => p.id === packageId) ?? snap.packages[0];
       const now = new Date().toISOString();
       const studentId = makeId('stu');
+      const generatedEmail = `${fullName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${studentId.slice(-4)}@student.tazdeed.com`;
+      const studentEmail = customEmail && customEmail.includes('@') ? customEmail : generatedEmail;
 
       const newStudent: Student = {
         id: studentId,
         fullName,
-        email: `${fullName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${studentId.slice(-4)}@student.tazdeed.com`,
+        email: studentEmail,
         whatsapp: guardian.whatsapp,
         age,
         timezone: guardian.timezone,
@@ -409,6 +626,14 @@ export function createApiApp(): Express {
 
       await repo.upsertStudent(newStudent);
       await repo.insertLink(newLink);
+      if (studentPassword) {
+        await repo.setUserPassword({
+          role: 'student',
+          actorId: studentId,
+          email: studentEmail,
+          password: studentPassword,
+        });
+      }
 
       res.status(201).json({ student: newStudent, link: newLink });
     })
@@ -961,6 +1186,8 @@ export function createApiApp(): Express {
       const isHafiz = Boolean(req.body?.isHafiz);
       const avatarUrl = sanitizeExternalUrl(req.body?.avatarUrl);
       const timezone = typeof req.body?.timezone === 'string' && req.body.timezone.trim() ? req.body.timezone.trim() : 'UTC';
+      const initialPassword =
+        typeof req.body?.initialPassword === 'string' ? req.body.initialPassword.trim() : '';
       const languages = Array.isArray(req.body?.languages)
         ? (req.body.languages as unknown[]).map((x) => String(x).trim()).filter(Boolean)
         : ['English'];
@@ -970,6 +1197,10 @@ export function createApiApp(): Express {
 
       if (!name || !email || !email.includes('@')) {
         res.status(400).json({ error: 'Teacher name and valid email are required.' });
+        return;
+      }
+      if (initialPassword && initialPassword.length < 8) {
+        res.status(400).json({ error: 'Teacher initial password must be at least 8 characters.' });
         return;
       }
       const teacher: Teacher = {
@@ -992,6 +1223,15 @@ export function createApiApp(): Express {
         updatedAt: new Date().toISOString(),
       };
       await repo.upsertTeacher(teacher);
+      if (initialPassword) {
+        await repo.setUserPassword({
+          role: 'teacher',
+          actorId: teacher.id,
+          email: teacher.email,
+          password: initialPassword,
+          mustChangePassword: true,
+        });
+      }
       res.status(201).json({ teacher });
     })
   );
@@ -1026,6 +1266,9 @@ export function createApiApp(): Express {
         updatedAt: new Date().toISOString(),
       };
       await repo.upsertTeacher(updated);
+      if (updated.email !== existing.email) {
+        await repo.syncUserCredentialEmail('teacher', updated.id, updated.email);
+      }
       res.json({ teacher: updated });
     })
   );
@@ -1034,11 +1277,13 @@ export function createApiApp(): Express {
     '/api/admin/teachers/:id',
     requireAuth(['admin']),
     asyncHandler(async (req, res) => {
-      const ok = await repo.deleteTeacher(String(req.params.id));
+      const teacherId = String(req.params.id);
+      const ok = await repo.deleteTeacher(teacherId);
       if (!ok) {
         res.status(404).json({ error: 'Teacher not found.' });
         return;
       }
+      await repo.deleteUserCredential('teacher', teacherId);
       res.json({ deleted: true });
     })
   );
@@ -1291,6 +1536,10 @@ export function createApiApp(): Express {
       res.status(201).json({ log });
     })
   );
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[Tazdeed API error]', err);

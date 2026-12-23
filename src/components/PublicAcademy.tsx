@@ -17,10 +17,10 @@ import { getUiText, resolveTranslation } from '../i18n/languages';
 import type {
   Course,
   LanguageCode,
+  PortalRole,
   SiteSettings,
   Teacher,
   TuitionPackage,
-  UserRole,
 } from '../types/tazdeed';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { OFFICIAL_LOGO_URL, TazdeedLogo } from './TazdeedLogo';
@@ -33,7 +33,7 @@ interface PublicAcademyProps {
   teachers: Teacher[];
   siteSettings: SiteSettings;
   onStartOnboarding: (opts: { course?: Course; pkg?: TuitionPackage }) => void;
-  onOpenPortal: (defaultRole?: UserRole) => void;
+  onOpenPortal: (defaultRole?: PortalRole) => void;
 }
 
 function isSafeImageUrl(url?: string): boolean {
@@ -364,7 +364,7 @@ export function PublicAcademy({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 pt-4 border-t border-[#F3F1EC]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-4 border-t border-[#F3F1EC]">
                   <button
                     type="button"
                     onClick={() => onOpenPortal('student')}
@@ -375,7 +375,7 @@ export function PublicAcademy({
                   <button
                     type="button"
                     onClick={() => onOpenPortal('guardian')}
-                    className="min-h-11 px-3 py-2 text-xs font-medium text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md transition-colors cursor-pointer"
+                    className="min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md transition-colors cursor-pointer"
                   >
                     Guardian Portal
                   </button>
@@ -385,13 +385,6 @@ export function PublicAcademy({
                     className="min-h-11 px-3 py-2 text-xs font-medium text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md transition-colors cursor-pointer"
                   >
                     Teacher Portal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenPortal('admin')}
-                    className="min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md transition-colors cursor-pointer"
-                  >
-                    Admin Hub
                   </button>
                 </div>
               </div>
@@ -413,18 +406,18 @@ export function PublicAcademy({
               <div className="p-6 sm:p-8 rounded-lg border border-dashed border-[#E6E2D8] bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-[#1E1B4B]">
-                    Institutional Roadmap Not Published Yet
+                    Structured 1-on-1 Learning Pathway
                   </p>
                   <p className="text-xs text-[#475569]">
-                    Configure roadmap milestones anytime from the Admin Portal → Site Settings &amp; Roadmap.
+                    Every learner begins with a personal level placement and a tailored 1-on-1 Quran &amp; Islamic Studies study plan.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onOpenPortal('admin')}
-                  className="min-h-11 px-4 py-2 text-xs font-semibold text-[#1E1B4B] bg-white border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => onStartOnboarding({ course: publishedCourses[0] })}
+                  className="min-h-11 px-4 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Configure in Admin
+                  {ui.heroPrimaryCta}
                 </button>
               </div>
             ) : (
@@ -469,10 +462,10 @@ export function PublicAcademy({
               </div>
               <div className="space-y-1.5 max-w-md mx-auto">
                 <h3 className="font-display text-xl font-semibold text-[#1E1B4B]">
-                  Curriculum Tracks Coming Online
+                  Curriculum Tracks Opening Soon
                 </h3>
                 <p className="text-sm text-[#475569]">
-                  No courses have been published yet. Add your curriculum tracks in the Admin Portal, or send a direct trial and consultation request now.
+                  Our upcoming 1-on-1 Quran, Tajweed, Hifz, and Islamic Studies tracks are being finalized. Book a free trial consultation or register your family account today.
                 </p>
               </div>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
@@ -485,10 +478,10 @@ export function PublicAcademy({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenPortal('admin')}
+                  onClick={() => onOpenPortal('guardian')}
                   className="min-h-11 px-5 py-2.5 text-xs font-medium text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
                 >
-                  Add Courses in Admin Portal
+                  Open Family Portal
                 </button>
               </div>
             </div>
@@ -608,19 +601,19 @@ export function PublicAcademy({
                 </div>
                 <div className="space-y-1 max-w-md mx-auto">
                   <h3 className="font-display text-xl font-semibold text-[#1E1B4B]">
-                    Faculty Directory Ready
+                    Dedicated 1-on-1 Mentors
                   </h3>
                   <p className="text-sm text-[#475569]">
-                    No instructors have been added yet. Profiles created in the Admin Portal will be listed here automatically.
+                    We match each student individually with a vetted Quran and Islamic Studies mentor aligned with your preferred language and country timezone.
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={() => onOpenPortal('admin')}
-                    className="min-h-11 px-5 py-2.5 text-xs font-semibold text-[#1E1B4B] bg-white border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
+                    onClick={() => onStartOnboarding({ course: publishedCourses[0] })}
+                    className="min-h-11 px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer"
                   >
-                    Add Instructors in Admin
+                    Request Mentor Match
                   </button>
                 </div>
               </div>
@@ -703,10 +696,10 @@ export function PublicAcademy({
               </div>
               <div className="space-y-1.5 max-w-md mx-auto">
                 <h3 className="font-display text-xl font-semibold text-[#1E1B4B]">
-                  Tuition Packages Not Published Yet
+                  Personalized 1-on-1 Tuition Plans
                 </h3>
                 <p className="text-sm text-[#475569]">
-                  Configure monthly plans and Stripe payment links in the Admin Portal, or request a tailored 1-on-1 tuition quote now.
+                  Flexible monthly plans and family sibling options are tailored to your weekly schedule. Request a free trial or personalized tuition consultation now.
                 </p>
               </div>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
@@ -719,10 +712,10 @@ export function PublicAcademy({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenPortal('admin')}
+                  onClick={() => onOpenPortal('guardian')}
                   className="min-h-11 px-5 py-2.5 text-xs font-medium text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
                 >
-                  Add Packages in Admin Portal
+                  Guardian Portal
                 </button>
               </div>
             </div>
@@ -814,28 +807,23 @@ export function PublicAcademy({
                 </div>
               </div>
 
-              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {(
                   [
                     {
-                      role: 'student' as UserRole,
+                      role: 'student' as PortalRole,
                       title: 'Student Portal',
                       desc: 'Join Google Meet classes, track Surah & Hifz progress, and submit homework.',
                     },
                     {
-                      role: 'guardian' as UserRole,
+                      role: 'guardian' as PortalRole,
                       title: 'Guardian Portal',
                       desc: 'Manage multiple children under one account, book classes, pay Stripe tuition, and view reports.',
                     },
                     {
-                      role: 'teacher' as UserRole,
+                      role: 'teacher' as PortalRole,
                       title: 'Teacher Portal',
                       desc: 'Log 1-on-1 sessions, assign homework, grade Tajweed rubrics, and manage weekly availability.',
-                    },
-                    {
-                      role: 'admin' as UserRole,
-                      title: 'Admin Command Hub',
-                      desc: 'Create courses, packages, teachers, edit homepage settings, and run Supabase ↔ Sheets sync.',
                     },
                   ]
                 ).map((item) => (
@@ -843,7 +831,7 @@ export function PublicAcademy({
                     key={item.role}
                     type="button"
                     onClick={() => onOpenPortal(item.role)}
-                    className="text-start p-5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 transition-colors space-y-1.5 cursor-pointer"
+                    className="text-start p-5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 transition-colors flex flex-col justify-between gap-2 cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-display text-base font-semibold text-[#FAF9F6]">

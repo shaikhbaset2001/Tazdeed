@@ -39,6 +39,7 @@ import type {
 } from '../../types/tazdeed';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GoogleSignInButton } from '../GoogleSignInButton';
+import { AdminSecurityTab } from './AdminSecurityTab';
 import { AdminSetupHub } from './AdminSetupHub';
 
 interface AdminPortalProps {
@@ -54,7 +55,7 @@ interface AdminPortalProps {
   onRefreshBootstrap: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'cms' | 'site' | 'people' | 'sync' | 'setup';
+type AdminTab = 'overview' | 'cms' | 'site' | 'people' | 'security' | 'sync' | 'setup';
 
 const FLOW_OPTIONS: Array<{ value: OnboardingFlowType; label: string }> = [
   { value: 'trial_then_subscribe', label: 'Free Trial Booking → Monthly Payment & Enrollment' },
@@ -142,6 +143,7 @@ export function AdminPortal({
   const [newTeacherTimezone, setNewTeacherTimezone] = useState('UTC');
   const [newTeacherAvatarUrl, setNewTeacherAvatarUrl] = useState('');
   const [newTeacherHafiz, setNewTeacherHafiz] = useState(true);
+  const [newTeacherPassword, setNewTeacherPassword] = useState('');
 
   useEffect(() => {
     if (!linkGuardianId && state.guardians[0]) setLinkGuardianId(state.guardians[0].id);
@@ -374,6 +376,7 @@ export function AdminPortal({
     setNewTeacherTimezone('UTC');
     setNewTeacherAvatarUrl('');
     setNewTeacherHafiz(true);
+    setNewTeacherPassword('');
   };
 
   const startEditTeacher = (t: Teacher) => {
@@ -387,6 +390,7 @@ export function AdminPortal({
     setNewTeacherTimezone(t.timezone || 'UTC');
     setNewTeacherAvatarUrl(t.avatarUrl || '');
     setNewTeacherHafiz(t.isHafiz);
+    setNewTeacherPassword('');
   };
 
   const handleSaveTeacher = async (e: React.FormEvent) => {
@@ -424,6 +428,11 @@ export function AdminPortal({
         });
         setNotice('Instructor profile updated.');
       } else {
+        if (newTeacherPassword.trim() && newTeacherPassword.trim().length < 8) {
+          setError('Initial portal password must be at least 8 characters.');
+          setBusy(false);
+          return;
+        }
         await tazdeedApi.createTeacher(token, {
           name: newTeacherName.trim(),
           email: newTeacherEmail.trim(),
@@ -434,8 +443,13 @@ export function AdminPortal({
           specialties,
           timezone: newTeacherTimezone.trim() || 'UTC',
           avatarUrl: newTeacherAvatarUrl.trim() || undefined,
+          initialPassword: newTeacherPassword.trim() || undefined,
         });
-        setNotice('New instructor onboarded and published to academy directory.');
+        setNotice(
+          newTeacherPassword.trim()
+            ? 'New instructor onboarded with Teacher Portal login password.'
+            : 'New instructor onboarded. You can set their login password anytime in Security & Passwords.'
+        );
       }
       await onRefreshBootstrap();
       resetTeacherForm();
@@ -691,6 +705,7 @@ export function AdminPortal({
     { id: 'cms', label: `Courses & Packages (${bootstrap.courses.length}/${bootstrap.packages.length})` },
     { id: 'site', label: 'Site Settings & Roadmap' },
     { id: 'people', label: `Teachers (${bootstrap.teachers.length}) & Families` },
+    { id: 'security', label: 'Security & Passwords' },
     { id: 'sync', label: 'Dual-DB Sync & Calendar' },
     { id: 'setup', label: 'One-Click Setup & ব্র্যান্ড কিট' },
   ];
@@ -2127,6 +2142,21 @@ export function AdminPortal({
                     className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                   />
                 </div>
+                {!editingTeacherId && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-[#5C4033] mb-1">
+                      Initial Teacher Portal Password (optional, min 8 chars)
+                    </label>
+                    <input
+                      type="text"
+                      minLength={8}
+                      value={newTeacherPassword}
+                      onChange={(e) => setNewTeacherPassword(e.target.value)}
+                      placeholder="Set initial login password or leave blank to configure later in Security"
+                      className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md"
+                    />
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -2379,6 +2409,20 @@ export function AdminPortal({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 5: Security & Passwords */}
+      {activeTab === 'security' && (
+        <AdminSecurityTab
+          token={token}
+          isAdminClaimed={bootstrap.isAdminClaimed}
+          googleToken={googleToken}
+          googleEmail={googleEmail}
+          teachers={bootstrap.teachers}
+          students={state.students}
+          guardians={state.guardians}
+          onRefreshBootstrap={onRefreshBootstrap}
+        />
       )}
 
       {/* TAB 6: One-Click Setup & Official Brand Kit */}
