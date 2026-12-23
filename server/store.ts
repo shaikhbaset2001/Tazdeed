@@ -40,56 +40,42 @@ export function verifySecret(secret: string, salt: string, hash: string): boolea
   }
 }
 
-// ── Admin Passcode Local State ────────────────────────────────────────────────
-let claimedAdminSalt: string | null = null;
-let claimedAdminHash: string | null = null;
-
-export function getFounderAdminEmail(): string {
-  return process.env.TAZDEED_ADMIN_EMAIL?.trim().toLowerCase() || 'contact.knltc@gmail.com';
+// ── Admin Credentials (Vercel Environment Variables Only) ────────────────────
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const digestB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(digestA, digestB);
 }
 
-export function hasAdminPasscodeEnv(): boolean {
-  return Boolean(process.env.TAZDEED_ADMIN_PASSCODE && process.env.TAZDEED_ADMIN_PASSCODE.trim().length > 0);
+export function getConfiguredAdminEmail(): string {
+  return process.env.TAZDEED_ADMIN_EMAIL?.trim().toLowerCase() || '';
 }
 
-export function isAdminClaimed(): boolean {
-  return hasAdminPasscodeEnv() || Boolean(claimedAdminHash);
+export function getConfiguredAdminPassword(): string {
+  return (
+    process.env.TAZDEED_ADMIN_PASSWORD?.trim() ||
+    process.env.TAZDEED_ADMIN_PASSCODE?.trim() ||
+    ''
+  );
 }
 
-export function claimAdminPasscode(passcode: string): boolean {
-  if (isAdminClaimed()) return false;
-  const clean = passcode.trim();
-  if (clean.length < 8) return false;
-  const { salt, hash } = hashSecret(clean);
-  claimedAdminSalt = salt;
-  claimedAdminHash = hash;
-  return true;
+export function isAdminEnvConfigured(): boolean {
+  return Boolean(getConfiguredAdminEmail() && getConfiguredAdminPassword());
 }
 
-export function setLocalAdminPasscode(passcode: string): boolean {
-  const clean = passcode.trim();
-  if (clean.length < 8) return false;
-  const { salt, hash } = hashSecret(clean);
-  claimedAdminSalt = salt;
-  claimedAdminHash = hash;
-  return true;
-}
+export function verifyAdminEnvCredentials(email: string, password: string): boolean {
+  const configuredEmail = getConfiguredAdminEmail();
+  const configuredPassword = getConfiguredAdminPassword();
+  if (!configuredEmail || !configuredPassword) return false;
 
-export function verifyAdminPasscode(passcode: string): boolean {
-  const clean = passcode.trim();
-  if (!clean) return false;
-  // Rotated / claimed hash takes precedence if set
-  if (claimedAdminSalt && claimedAdminHash) {
-    return verifySecret(clean, claimedAdminSalt, claimedAdminHash);
-  }
-  const envPass = process.env.TAZDEED_ADMIN_PASSCODE?.trim();
-  if (envPass) {
-    const a = Buffer.from(clean);
-    const b = Buffer.from(envPass);
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  }
-  return false;
+  const candidateEmail = email.trim().toLowerCase();
+  const candidatePassword = password.trim();
+  if (!candidateEmail || !candidatePassword) return false;
+
+  // Evaluate both comparisons before combining to avoid short-circuit timing leaks
+  const emailMatch = timingSafeStringEqual(candidateEmail, configuredEmail);
+  const passwordMatch = timingSafeStringEqual(candidatePassword, configuredPassword);
+  return emailMatch && passwordMatch;
 }
 
 // ── Local User Credentials Store (Student / Guardian / Teacher) ───────────────

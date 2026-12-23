@@ -70,19 +70,7 @@ export const tazdeedApi = {
     );
   },
 
-  claimAdmin: (passcode: string) =>
-    apiJson<{ session: AuthSession }>('/api/auth/admin-claim', {
-      method: 'POST',
-      body: JSON.stringify({ passcode }),
-    }),
-
-  login: (payload: {
-    role: UserRole;
-    email?: string;
-    password?: string;
-    passcode?: string;
-    googleAccessToken?: string;
-  }) =>
+  login: (payload: { role: UserRole; email: string; password: string }) =>
     apiJson<{ session: AuthSession }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -103,16 +91,6 @@ export const tazdeedApi = {
   changePassword: (token: string, payload: { currentPassword: string; newPassword: string }) =>
     apiJson<{ updated: boolean }>(
       '/api/auth/change-password',
-      { method: 'POST', body: JSON.stringify(payload) },
-      token
-    ),
-
-  changeAdminPasscode: (
-    token: string,
-    payload: { currentPasscode?: string; newPasscode: string; googleAccessToken?: string }
-  ) =>
-    apiJson<{ updated: boolean }>(
-      '/api/admin/change-passcode',
       { method: 'POST', body: JSON.stringify(payload) },
       token
     ),

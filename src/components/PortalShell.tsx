@@ -201,8 +201,6 @@ export function PortalShell({
         onChangeLang={onChangeLang}
         bootstrap={bootstrap}
         onSessionChange={(next) => onSessionChange(next)}
-        onGoogleSignIn={onGoogleSignIn}
-        onRefreshBootstrap={onRefreshBootstrap}
         onBackHome={onBackHome}
       />
     );
@@ -665,6 +663,7 @@ export function PortalShell({
               {activeSession.role === 'admin' && (
                 <AdminPortal
                   token={activeSession.token}
+                  adminEmail={activeSession.email}
                   lang={lang}
                   bootstrap={bootstrap}
                   state={portalState}

@@ -44,6 +44,7 @@ import { AdminSetupHub } from './AdminSetupHub';
 
 interface AdminPortalProps {
   token: string;
+  adminEmail: string;
   lang: LanguageCode;
   bootstrap: AcademyBootstrapPayload;
   state: PortalStatePayload;
@@ -67,6 +68,7 @@ const FLOW_OPTIONS: Array<{ value: OnboardingFlowType; label: string }> = [
 
 export function AdminPortal({
   token,
+  adminEmail,
   lang,
   bootstrap,
   state,
@@ -2415,13 +2417,10 @@ export function AdminPortal({
       {activeTab === 'security' && (
         <AdminSecurityTab
           token={token}
-          isAdminClaimed={bootstrap.isAdminClaimed}
-          googleToken={googleToken}
-          googleEmail={googleEmail}
+          adminEmail={adminEmail}
           teachers={bootstrap.teachers}
           students={state.students}
           guardians={state.guardians}
-          onRefreshBootstrap={onRefreshBootstrap}
         />
       )}
 

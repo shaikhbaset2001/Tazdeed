@@ -2,10 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
-  Eye,
-  EyeOff,
   KeyRound,
   RefreshCw,
+  Server,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -20,13 +19,10 @@ import type {
 
 interface AdminSecurityTabProps {
   token: string;
-  isAdminClaimed: boolean;
-  googleToken: string | null;
-  googleEmail: string | null;
+  adminEmail: string;
   teachers: Teacher[];
   students: Student[];
   guardians: Guardian[];
-  onRefreshBootstrap: () => Promise<void>;
 }
 
 function generateStrongPassword(length = 12): string {
@@ -38,24 +34,11 @@ function generateStrongPassword(length = 12): string {
 
 export function AdminSecurityTab({
   token,
-  isAdminClaimed,
-  googleToken,
-  googleEmail,
+  adminEmail,
   teachers,
   students,
   guardians,
-  onRefreshBootstrap,
 }: AdminSecurityTabProps) {
-  // Admin Passcode Rotation state
-  const [currentPasscode, setCurrentPasscode] = useState('');
-  const [newPasscode, setNewPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [useFounderGoogle, setUseFounderGoogle] = useState(false);
-  const [showPasscodes, setShowPasscodes] = useState(false);
-  const [passcodeBusy, setPasscodeBusy] = useState(false);
-  const [passcodeMsg, setPasscodeMsg] = useState<string | null>(null);
-  const [passcodeErr, setPasscodeErr] = useState<string | null>(null);
-
   // User Password Provisioning / Reset state
   const [roleFilter, setRoleFilter] = useState<PortalRole>('teacher');
   const [statuses, setStatuses] = useState<CredentialStatusItem[]>([]);
@@ -81,43 +64,6 @@ export function AdminSecurityTab({
   useEffect(() => {
     void loadStatuses();
   }, [loadStatuses]);
-
-  const handleChangePasscode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasscodeMsg(null);
-    setPasscodeErr(null);
-
-    if (newPasscode.trim().length < 8) {
-      setPasscodeErr('New admin passcode must be at least 8 characters.');
-      return;
-    }
-    if (newPasscode !== confirmPasscode) {
-      setPasscodeErr('New passcode and confirmation do not match.');
-      return;
-    }
-    if (isAdminClaimed && !useFounderGoogle && !currentPasscode.trim()) {
-      setPasscodeErr('Enter your current admin passcode or verify with Founder Google.');
-      return;
-    }
-
-    setPasscodeBusy(true);
-    try {
-      await tazdeedApi.changeAdminPasscode(token, {
-        currentPasscode: useFounderGoogle ? undefined : currentPasscode,
-        newPasscode,
-        googleAccessToken: useFounderGoogle && googleToken ? googleToken : undefined,
-      });
-      await onRefreshBootstrap();
-      setCurrentPasscode('');
-      setNewPasscode('');
-      setConfirmPasscode('');
-      setPasscodeMsg('Admin passcode updated securely. Use the new passcode on your next /admin sign-in.');
-    } catch (err) {
-      setPasscodeErr(err instanceof Error ? err.message : 'Unable to update admin passcode.');
-    } finally {
-      setPasscodeBusy(false);
-    }
-  };
 
   const handleSetUserPassword = async (role: PortalRole, actorId: string, label: string) => {
     const key = `${role}:${actorId}`;
@@ -148,7 +94,7 @@ export function AdminSecurityTab({
     }
   };
 
-  const copyPassword = async (key: string, value: string) => {
+  const copyText = async (key: string, value: string) => {
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
@@ -170,111 +116,68 @@ export function AdminSecurityTab({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left: Admin Passcode Rotation */}
+      {/* Left: Vercel Environment-Variable Admin Access Reference */}
       <div className="lg:col-span-5 bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
         <div className="border-b border-[#F3F1EC] pb-4 space-y-1">
           <h3 className="font-display text-lg font-bold text-[#1E1B4B] flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[#F59E0B]" />
-            <span>Admin Passcode Security</span>
+            <span>Vercel-Managed Admin Access</span>
           </h3>
           <p className="text-xs text-[#475569] leading-relaxed">
-            Rotate your private <span className="font-mono text-[#1E1B4B]">/admin</span> passcode anytime. Passcodes are hashed with per-secret salted scrypt and protected by automatic 15-minute brute-force lockout after 5 failed attempts.
+            Access to <span className="font-mono text-[#1E1B4B]">/admin</span> is controlled strictly by server-side Vercel Environment Variables with constant-time verification and automatic 15-minute lockout after 5 failed attempts.
           </p>
         </div>
 
-        <form onSubmit={handleChangePasscode} className="space-y-4 text-xs">
-          {isAdminClaimed && googleToken && (
-            <label className="flex items-center gap-2 p-3 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useFounderGoogle}
-                onChange={(e) => setUseFounderGoogle(e.target.checked)}
-                className="accent-[#1E1B4B]"
-              />
-              <span className="text-[#1E1B4B] font-medium">
-                Authorize rotation using connected Founder Google ({googleEmail})
-              </span>
-            </label>
-          )}
+        <div className="space-y-4 text-xs">
+          <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-1">
+            <p className="text-[11px] text-[#5C4033] font-medium">Active Admin Account</p>
+            <p className="font-mono text-sm font-semibold text-[#1E1B4B] break-all">
+              {adminEmail || 'Configured via Vercel Env'}
+            </p>
+          </div>
 
-          {isAdminClaimed && !useFounderGoogle && (
-            <div>
-              <label className="block font-medium text-[#1E1B4B] mb-1">
-                Current Admin Passcode
-              </label>
-              <div className="relative">
-                <input
-                  type={showPasscodes ? 'text' : 'password'}
-                  required
-                  autoComplete="current-password"
-                  value={currentPasscode}
-                  onChange={(e) => setCurrentPasscode(e.target.value)}
-                  placeholder="Enter current passcode"
-                  className="w-full min-h-11 ps-3 pe-10 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPasscodes((v) => !v)}
-                  aria-label={showPasscodes ? 'Hide passcodes' : 'Show passcodes'}
-                  className="absolute inset-y-0 end-0 px-3 text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
-                >
-                  {showPasscodes ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+          <div className="space-y-2">
+            <p className="font-semibold text-[#1E1B4B] flex items-center gap-1.5">
+              <Server className="w-3.5 h-3.5 text-[#F59E0B]" />
+              <span>Required Vercel Environment Variables</span>
+            </p>
+            <div className="divide-y divide-[#F3F1EC] border border-[#E6E2D8] rounded-md bg-[#FAF9F6]">
+              {[
+                { key: 'TAZDEED_ADMIN_EMAIL', desc: 'Administrator sign-in email' },
+                { key: 'TAZDEED_ADMIN_PASSWORD', desc: 'Administrator sign-in password' },
+                { key: 'SESSION_SECRET', desc: '32+ char random token signing secret' },
+              ].map((item) => (
+                <div key={item.key} className="px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-mono font-semibold text-[#1E1B4B] truncate">{item.key}</p>
+                    <p className="text-[11px] text-[#475569]">{item.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(`env:${item.key}`, item.key)}
+                    aria-label={`Copy ${item.key}`}
+                    className="inline-flex items-center justify-center min-h-9 w-9 text-[#1E1B4B] bg-white border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer shrink-0"
+                  >
+                    {copiedKey === `env:${item.key}` ? (
+                      <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ))}
             </div>
-          )}
-
-          <div>
-            <label className="block font-medium text-[#1E1B4B] mb-1">
-              New Admin Passcode (min 8 characters)
-            </label>
-            <input
-              type={showPasscodes ? 'text' : 'password'}
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={newPasscode}
-              onChange={(e) => setNewPasscode(e.target.value)}
-              placeholder="Minimum 8 characters"
-              className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
-            />
           </div>
 
-          <div>
-            <label className="block font-medium text-[#1E1B4B] mb-1">
-              Confirm New Passcode
-            </label>
-            <input
-              type={showPasscodes ? 'text' : 'password'}
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={confirmPasscode}
-              onChange={(e) => setConfirmPasscode(e.target.value)}
-              placeholder="Re-enter new passcode"
-              className="w-full min-h-11 px-3 py-2 text-sm bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md focus:outline-none focus:border-[#1E1B4B]"
-            />
+          <div className="space-y-1.5 pt-2 border-t border-[#F3F1EC]">
+            <p className="font-semibold text-[#1E1B4B]">How to Rotate Admin Email or Password</p>
+            <ol className="list-decimal ps-4 space-y-1 text-[#475569] leading-relaxed">
+              <li>Open your Tazdeed project in the Vercel Dashboard.</li>
+              <li>Go to Settings → Environment Variables and update <span className="font-mono text-[#1E1B4B]">TAZDEED_ADMIN_EMAIL</span> or <span className="font-mono text-[#1E1B4B]">TAZDEED_ADMIN_PASSWORD</span>.</li>
+              <li>Trigger a Redeploy from Deployments — new credentials activate immediately.</li>
+            </ol>
           </div>
-
-          {passcodeErr && (
-            <p className="font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3 py-2">
-              {passcodeErr}
-            </p>
-          )}
-          {passcodeMsg && (
-            <p className="font-medium text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] rounded-md px-3 py-2">
-              {passcodeMsg}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={passcodeBusy}
-            className="w-full min-h-11 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
-          >
-            {passcodeBusy ? 'Updating Passcode...' : 'Update Admin Passcode'}
-          </button>
-        </form>
+        </div>
       </div>
 
       {/* Right: Portal User Password Provisioning & Reset */}
@@ -294,7 +197,7 @@ export function AdminSecurityTab({
             type="button"
             onClick={() => void loadStatuses()}
             disabled={loadingStatuses}
-            className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium text-[#1E1B4B] border border-[#E6E2D8] rounded-md hover:border-[#1E1B4B] cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium text-[#1E1B4B] border border-[#E6E2D8] rounded-md hover:border-[#1E1B4B] cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingStatuses ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -397,7 +300,7 @@ export function AdminSecurityTab({
                       {draft && (
                         <button
                           type="button"
-                          onClick={() => void copyPassword(key, draft)}
+                          onClick={() => void copyText(key, draft)}
                           aria-label="Copy password"
                           className="inline-flex items-center justify-center min-h-10 w-10 text-[#1E1B4B] bg-white border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
                         >

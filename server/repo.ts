@@ -20,22 +20,18 @@ import type {
   TuitionPackage,
 } from '../src/types/tazdeed.js';
 import {
-  claimAdminPasscode as claimLocalAdminPasscode,
   db,
   defaultSiteSettings,
   deleteLocalUserCredential,
   getLocalUserCredentialByActor,
   getLocalUserCredentialByEmail,
   getSupabaseClient,
-  hasAdminPasscodeEnv,
   hashSecret,
-  isAdminClaimed as isLocalAdminClaimed,
+  isAdminEnvConfigured,
   listLocalUserCredentials,
   localSiteSettings,
-  setLocalAdminPasscode,
   setLocalSiteSettings,
   setLocalUserCredential,
-  verifyAdminPasscode as verifyLocalAdminPasscode,
   verifySecret,
   type AcademyDatabase,
   type UserCredentialRecord,
@@ -485,86 +481,6 @@ export const repo = {
     return Boolean(getClient());
   },
 
-  async isAdminClaimed(): Promise<boolean> {
-    if (hasAdminPasscodeEnv()) return true;
-    const sb = getClient();
-    if (!sb) return isLocalAdminClaimed();
-    try {
-      const { data, error } = await sb
-        .from('app_settings')
-        .select('value_json')
-        .eq('key', 'admin_passcode_hash')
-        .maybeSingle();
-      if (error) return isLocalAdminClaimed();
-      return Boolean(data?.value_json && (data.value_json as { hash?: string }).hash);
-    } catch {
-      return isLocalAdminClaimed();
-    }
-  },
-
-  async claimAdminPasscode(passcode: string): Promise<boolean> {
-    if (await this.isAdminClaimed()) return false;
-    const clean = passcode.trim();
-    if (clean.length < 8) return false;
-    const sb = getClient();
-    if (!sb) return claimLocalAdminPasscode(clean);
-    try {
-      const { salt, hash } = hashSecret(clean);
-      const { error } = await sb.from('app_settings').insert({
-        key: 'admin_passcode_hash',
-        value_json: { salt, hash },
-        updated_at: new Date().toISOString(),
-      });
-      if (error) return claimLocalAdminPasscode(clean);
-      return true;
-    } catch {
-      return claimLocalAdminPasscode(clean);
-    }
-  },
-
-  async setAdminPasscode(newPasscode: string): Promise<boolean> {
-    const clean = newPasscode.trim();
-    if (clean.length < 8) return false;
-    const sb = getClient();
-    if (!sb) return setLocalAdminPasscode(clean);
-    try {
-      const { salt, hash } = hashSecret(clean);
-      const { error } = await sb.from('app_settings').upsert({
-        key: 'admin_passcode_hash',
-        value_json: { salt, hash },
-        updated_at: new Date().toISOString(),
-      });
-      if (error) return setLocalAdminPasscode(clean);
-      return true;
-    } catch {
-      return setLocalAdminPasscode(clean);
-    }
-  },
-
-  async verifyAdminPasscode(passcode: string): Promise<boolean> {
-    const clean = passcode.trim();
-    if (!clean) return false;
-    const sb = getClient();
-    if (sb) {
-      try {
-        const { data, error } = await sb
-          .from('app_settings')
-          .select('value_json')
-          .eq('key', 'admin_passcode_hash')
-          .maybeSingle();
-        if (!error && data?.value_json) {
-          const stored = data.value_json as { salt?: string; hash?: string };
-          if (stored.salt && stored.hash) {
-            return verifySecret(clean, stored.salt, stored.hash);
-          }
-        }
-      } catch {
-        // Fall through to env / local verification
-      }
-    }
-    return verifyLocalAdminPasscode(clean);
-  },
-
   async setUserPassword(params: {
     role: PortalRole;
     actorId: string;
@@ -857,17 +773,14 @@ export const repo = {
   },
 
   async getBootstrap(): Promise<AcademyBootstrapPayload> {
-    const [snap, claimed, siteSettings] = await Promise.all([
-      fetchSnapshot(),
-      this.isAdminClaimed(),
-      this.getSiteSettings(),
-    ]);
+    const [snap, siteSettings] = await Promise.all([fetchSnapshot(), this.getSiteSettings()]);
+    const adminReady = isAdminEnvConfigured();
     return {
       dataSource: getClient() ? 'supabase' : 'local-preview',
       hasSupabaseConfig: Boolean(getClient()),
       hasStripeConfig: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
-      hasAdminPasscodeEnv: hasAdminPasscodeEnv(),
-      isAdminClaimed: claimed,
+      hasAdminPasscodeEnv: adminReady,
+      isAdminClaimed: adminReady,
       defaultSpreadsheetId: process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim() || '',
       siteSettings,
       courses: [...snap.courses].sort((a, b) => a.order - b.order),

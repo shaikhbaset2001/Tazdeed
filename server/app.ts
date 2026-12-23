@@ -16,10 +16,12 @@ import { repo } from './repo.js';
 import {
   checkAuthLockout,
   clearAuthFailures,
-  getFounderAdminEmail,
+  getConfiguredAdminEmail,
+  isAdminEnvConfigured,
   recordAuthFailure,
   sanitizeExternalUrl,
   signSessionToken,
+  verifyAdminEnvCredentials,
   verifySessionToken,
 } from './store.js';
 
@@ -36,21 +38,6 @@ function getClientIp(req: Request): string {
     return fwd[0].trim();
   }
   return req.ip || req.socket?.remoteAddress || 'unknown';
-}
-
-async function verifyFounderGoogleToken(googleAccessToken: string): Promise<boolean> {
-  if (!googleAccessToken) return false;
-  const founderEmail = getFounderAdminEmail();
-  try {
-    const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${googleAccessToken}` },
-    });
-    if (!userInfoRes.ok) return false;
-    const info = (await userInfoRes.json()) as { email?: string; email_verified?: boolean };
-    return Boolean(info.email_verified && info.email?.toLowerCase() === founderEmail);
-  } catch {
-    return false;
-  }
 }
 
 const VALID_FLOWS: OnboardingFlowType[] = [
@@ -116,40 +103,6 @@ export function createApiApp(): Express {
   );
 
   app.post(
-    '/api/auth/admin-claim',
-    asyncHandler(async (req, res) => {
-      const ip = getClientIp(req);
-      const lockState = checkAuthLockout(`admin:${ip}`);
-      if (lockState.locked) {
-        res.status(429).json({
-          error: `Too many attempts. Please try again in ${Math.ceil(lockState.retryAfterSeconds / 60)} minute(s).`,
-          retryAfterSeconds: lockState.retryAfterSeconds,
-        });
-        return;
-      }
-
-      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
-      if (passcode.length < 8) {
-        res.status(400).json({ error: 'Admin passcode must be at least 8 characters.' });
-        return;
-      }
-      const ok = await repo.claimAdminPasscode(passcode);
-      if (!ok) {
-        res.status(409).json({ error: 'Admin passcode is already configured.' });
-        return;
-      }
-      clearAuthFailures(`admin:${ip}`);
-      const session = signSessionToken({
-        role: 'admin',
-        actorId: 'admin_founder',
-        displayName: 'Academy Admin',
-        email: getFounderAdminEmail(),
-      });
-      res.status(201).json({ session });
-    })
-  );
-
-  app.post(
     '/api/auth/login',
     asyncHandler(async (req, res) => {
       const role = req.body?.role as UserRole;
@@ -171,15 +124,26 @@ export function createApiApp(): Express {
           return;
         }
 
-        const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
-        const googleAccessToken =
-          typeof req.body?.googleAccessToken === 'string' ? req.body.googleAccessToken.trim() : '';
-        const validPass = passcode ? await repo.verifyAdminPasscode(passcode) : false;
-        const validFounderGoogle = !validPass && googleAccessToken
-          ? await verifyFounderGoogleToken(googleAccessToken)
-          : false;
+        if (!isAdminEnvConfigured()) {
+          res.status(503).json({
+            error:
+              'Admin credentials are not configured on the server yet. Add TAZDEED_ADMIN_EMAIL and TAZDEED_ADMIN_PASSWORD in Vercel Environment Variables and redeploy.',
+          });
+          return;
+        }
 
-        if (!validPass && !validFounderGoogle) {
+        const adminEmail =
+          typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const adminPassword =
+          typeof req.body?.password === 'string' ? req.body.password : '';
+
+        if (!adminEmail || !adminEmail.includes('@') || !adminPassword.trim()) {
+          res.status(400).json({ error: 'Admin email and password are required.' });
+          return;
+        }
+
+        const validAdmin = verifyAdminEnvCredentials(adminEmail, adminPassword);
+        if (!validAdmin) {
           const failState = recordAuthFailure(lockKey);
           if (failState.locked) {
             res.status(429).json({
@@ -189,7 +153,7 @@ export function createApiApp(): Express {
             return;
           }
           res.status(401).json({
-            error: `Invalid admin credentials. ${failState.remainingAttempts} attempt(s) remaining before temporary lockout.`,
+            error: `Invalid admin email or password. ${failState.remainingAttempts} attempt(s) remaining before temporary lockout.`,
             remainingAttempts: failState.remainingAttempts,
           });
           return;
@@ -200,7 +164,7 @@ export function createApiApp(): Express {
           role: 'admin',
           actorId: 'admin_founder',
           displayName: 'Academy Admin',
-          email: getFounderAdminEmail(),
+          email: getConfiguredAdminEmail(),
         });
         res.json({ session });
         return;
@@ -368,45 +332,6 @@ export function createApiApp(): Express {
         password: newPassword,
         mustChangePassword: false,
       });
-      res.json({ updated: true });
-    })
-  );
-
-  app.post(
-    '/api/admin/change-passcode',
-    requireAuth(['admin']),
-    asyncHandler(async (req, res) => {
-      const currentPasscode =
-        typeof req.body?.currentPasscode === 'string' ? req.body.currentPasscode.trim() : '';
-      const newPasscode =
-        typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.trim() : '';
-      const googleAccessToken =
-        typeof req.body?.googleAccessToken === 'string' ? req.body.googleAccessToken.trim() : '';
-
-      if (newPasscode.length < 8) {
-        res.status(400).json({ error: 'New admin passcode must be at least 8 characters.' });
-        return;
-      }
-
-      const claimed = await repo.isAdminClaimed();
-      if (claimed) {
-        const validCurrent = currentPasscode
-          ? await repo.verifyAdminPasscode(currentPasscode)
-          : false;
-        const validGoogle = !validCurrent && googleAccessToken
-          ? await verifyFounderGoogleToken(googleAccessToken)
-          : false;
-        if (!validCurrent && !validGoogle) {
-          res.status(401).json({ error: 'Current admin passcode is incorrect.' });
-          return;
-        }
-      }
-
-      const ok = await repo.setAdminPasscode(newPasscode);
-      if (!ok) {
-        res.status(400).json({ error: 'Unable to update admin passcode.' });
-        return;
-      }
       res.json({ updated: true });
     })
   );

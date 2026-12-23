@@ -1,6 +1,6 @@
 # Tazdeed — One-Click Supabase ও Google Apps Script সেটআপ গাইডলাইন (বাংলা)
 
-**ডকুমেন্ট ভার্সন:** v1.3.0  
+**ডকুমেন্ট ভার্সন:** v1.4.0  
 **Single Source of Truth:** এই গাইডলাইন, Supabase SQL স্কিমা (`/supabase/schema.sql`), এবং Google Apps Script (`/automation/tazdeed-apps-script.gs`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & ব্র্যান্ড কিট** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
 
 ---
@@ -12,8 +12,8 @@
 - **স্ট্যান্ডার্ড URL রাউটিং ও নিরাপত্তা:**
   - `/` — পাবলিক একাডেমি ওয়েবসাইট (এখানে Admin-এর কোনো লিংক বা বাটন থাকে না)
   - `/portal` (`/portal/student`, `/portal/guardian`, `/portal/teacher`) — ৩-রোল আসল ইমেইল ও পাসওয়ার্ড লগইন সিস্টেম
-  - `/admin` — শুধুমাত্র অ্যাডমিন ও ফাউন্ডারের জন্য আলাদা ডেডিকেটেড লগইন গেট (পাসকোড + Founder Google + ৫ বার ভুল চেষ্টায় ১৫ মিনিটের অটো-লক + ড্যাশবোর্ড থেকে পাসকোড পরিবর্তন)
-- **নিরাপত্তা নীতি:** কোনো গোপন কী (`SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`) কখনোই কোডে বা গিটহাব রেপো-তে লেখা হয় না। সব পাসওয়ার্ড ও পাসকোড সার্ভার-অনলি টেবিলে (`user_credentials`, `app_settings`) সল্টেড `scrypt` হ্যাশ হিসেবে থাকে এবং কখনোই Google Sheet বা Drive ব্যাকআপে এক্সপোর্ট হয় না।
+  - `/admin` — শুধুমাত্র অ্যাডমিনের জন্য আলাদা ডেডিকেটেড ইমেইল ও পাসওয়ার্ড লগইন পেজ (সম্পূর্ণভাবে Vercel Environment Variables `TAZDEED_ADMIN_EMAIL` ও `TAZDEED_ADMIN_PASSWORD` দ্বারা নিয়ন্ত্রিত; ৫ বার ভুল চেষ্টায় ১৫ মিনিটের অটো-লক)
+- **নিরাপত্তা নীতি:** কোনো গোপন কী (`SUPABASE_SERVICE_ROLE_KEY`, `TAZDEED_ADMIN_EMAIL`, `TAZDEED_ADMIN_PASSWORD`, `SESSION_SECRET`) কখনোই কোডে বা গিটহাব রেপো-তে লেখা হয় না। সব ইউজার পাসওয়ার্ড সার্ভার-অনলি টেবিলে (`user_credentials`) সল্টেড `scrypt` হ্যাশ হিসেবে থাকে এবং কখনোই Google Sheet বা Drive ব্যাকআপে এক্সপোর্ট হয় না।
 
 ---
 
@@ -37,11 +37,12 @@
 2. নিচের ভ্যারিয়েবলগুলো যুক্ত করে **Save** করুন:
    - `SUPABASE_URL` = আপনার Supabase Project URL (`https://...supabase.co` ফরম্যাটে)
    - `SUPABASE_SERVICE_ROLE_KEY` = আপনার Supabase `service_role` কী
+   - `TAZDEED_ADMIN_EMAIL` = `/admin` লগইনের জন্য আপনার অ্যাডমিন ইমেইল (যেমন: `admin@tazdeed.com`)
+   - `TAZDEED_ADMIN_PASSWORD` = `/admin` লগইনের জন্য আপনার শক্তিশালী অ্যাডমিন পাসওয়ার্ড
    - `SESSION_SECRET` = যেকোনো দীর্ঘ র‍্যান্ডম টেক্সট (কমপক্ষে ৩২ অক্ষর)
-   - *(ঐচ্ছিক)* `TAZDEED_ADMIN_PASSCODE` = অ্যাডমিন লগ-ইন পাসকোড
    - *(ঐচ্ছিক)* `STRIPE_SECRET_KEY` = Stripe কী
 3. **Settings → Build & Development Settings**-এ নিশ্চিত করুন **Framework Preset = `Vite`** সেট করা আছে।
-4. **Deployments → Redeploy** করুন।
+4. **Deployments → Redeploy** করুন। ভবিষ্যতে যেকোনো সময় অ্যাডমিন ইমেইল বা পাসওয়ার্ড পরিবর্তন করতে চাইলে Vercel-এ এই দুটি ভ্যারিয়েবল আপডেট করে Redeploy করলেই হবে।
 
 ---
 
