@@ -21,6 +21,11 @@ interface GuardianPortalProps {
   onRefresh: () => Promise<void>;
 }
 
+function isSafeExternalUrl(url?: string): boolean {
+  if (!url) return false;
+  return url.startsWith('https://') || url.startsWith('http://');
+}
+
 export function GuardianPortal({
   token,
   lang,
@@ -55,12 +60,18 @@ export function GuardianPortal({
     }
   }, [children, selectedChildId]);
 
+  useEffect(() => {
+    if (!childCourseId && courses[0]) setChildCourseId(courses[0].id);
+    if (!childPackageId && packages[0]) setChildPackageId(packages[0].id);
+    if (!childTeacherId && teachers[0]) setChildTeacherId(teachers[0].id);
+  }, [courses, packages, teachers, childCourseId, childPackageId, childTeacherId]);
+
   const activeChild = children.find((c) => c.id === selectedChildId) || children[0];
 
   useEffect(() => {
     if (activeTab !== 'schedule' || !activeChild) return;
     tazdeedApi
-      .getAvailableSlots(activeChild.teacherId, 7)
+      .getAvailableSlots(activeChild.teacherId || undefined, 7)
       .then((res) => {
         setSlots(res.slots);
         if (res.slots[0]) setSelectedSlotUtc(res.slots[0].utcIso);
@@ -68,15 +79,20 @@ export function GuardianPortal({
       .catch(() => setSlots([]));
   }, [activeTab, activeChild]);
 
-  const formatLocal = (iso: string) =>
-    new Intl.DateTimeFormat('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZone: guardian?.timezone || 'UTC',
-    }).format(new Date(iso));
+  const formatLocal = (iso: string) => {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: guardian?.timezone || 'UTC',
+      }).format(new Date(iso));
+    } catch {
+      return new Date(iso).toUTCString();
+    }
+  };
 
   const handleAddChild = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,14 +187,14 @@ export function GuardianPortal({
   return (
     <div className="space-y-6">
       {/* Multi-Child Family Switcher Header */}
-      <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-5">
+      <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs text-[#52635C]">
+            <p className="text-xs text-[#5C4033]">
               Guardian Family Hub · {children.length} linked learner(s) ·{' '}
-              <span className="font-mono tabular-nums">${totalMonthlyUsd}/mo total</span>
+              <span className="font-mono text-[#1E1B4B] tabular-nums">${totalMonthlyUsd}/mo total</span>
             </p>
-            <h2 className="font-display text-2xl font-semibold text-[#15221D] mt-0.5">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#1E1B4B] mt-0.5">
               {guardian?.fullName || 'Guardian Account'}
             </h2>
           </div>
@@ -186,16 +202,16 @@ export function GuardianPortal({
           <button
             type="button"
             onClick={() => setShowAddChild((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4 text-[#F59E0B]" />
             <span>Add Child Profile</span>
           </button>
         </div>
 
         {/* Child Switcher Buttons */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#F2EFE7]">
-          <span className="text-xs text-[#52635C] me-2 inline-flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#F3F1EC]">
+          <span className="text-xs text-[#5C4033] me-2 inline-flex items-center gap-1.5">
             <Users className="w-3.5 h-3.5" />
             <span>Active Child:</span>
           </span>
@@ -206,10 +222,10 @@ export function GuardianPortal({
                 key={child.id}
                 type="button"
                 onClick={() => setSelectedChildId(child.id)}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-10 px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
-                    : 'bg-[#FAF8F3] text-[#15221D] border-[#E5E1D6] hover:border-[#0F4C3A]'
+                    ? 'bg-[#1E1B4B] text-[#FAF9F6] border-[#1E1B4B]'
+                    : 'bg-[#FAF9F6] text-[#1E293B] border-[#E6E2D8] hover:border-[#1E1B4B]'
                 }`}
               >
                 {child.fullName} (Age {child.age})
@@ -217,7 +233,7 @@ export function GuardianPortal({
             );
           })}
           {children.length === 0 && (
-            <span className="text-xs text-[#52635C]">
+            <span className="text-xs text-[#475569]">
               No children linked yet—click “Add Child Profile” to enroll your first child.
             </span>
           )}
@@ -227,21 +243,21 @@ export function GuardianPortal({
         {showAddChild && (
           <form
             onSubmit={handleAddChild}
-            className="p-4 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+            className="p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
           >
             <div>
-              <label className="block text-xs text-[#15221D] mb-1">Child Full Name</label>
+              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Child Full Name</label>
               <input
                 type="text"
                 required
                 value={childName}
                 onChange={(e) => setChildName(e.target.value)}
-                placeholder="e.g., Hamza Siddiqui"
-                className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                placeholder="Child's full name"
+                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#15221D] mb-1">Age</label>
+              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Age</label>
               <input
                 type="number"
                 min={3}
@@ -249,16 +265,17 @@ export function GuardianPortal({
                 required
                 value={childAge}
                 onChange={(e) => setChildAge(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md tabular-nums"
+                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#15221D] mb-1">Track</label>
+              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Track</label>
               <select
                 value={childCourseId}
                 onChange={(e) => setChildCourseId(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
               >
+                {courses.length === 0 && <option value="">General 1-on-1 Track</option>}
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {resolveTranslation(c.translations, lang).value.title}
@@ -267,12 +284,13 @@ export function GuardianPortal({
               </select>
             </div>
             <div>
-              <label className="block text-xs text-[#15221D] mb-1">Monthly Plan</label>
+              <label className="block text-xs font-medium text-[#1E1B4B] mb-1">Monthly Plan</label>
               <select
                 value={childPackageId}
                 onChange={(e) => setChildPackageId(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                className="w-full min-h-11 px-3 py-2 text-xs bg-white text-[#1E293B] border border-[#E6E2D8] rounded-md"
               >
+                {packages.length === 0 && <option value="">Assigned by Admin</option>}
                 {packages.map((p) => (
                   <option key={p.id} value={p.id}>
                     {resolveTranslation(p.translations, lang).value.name} (${p.monthlyFeeUsd}/mo)
@@ -284,14 +302,14 @@ export function GuardianPortal({
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer disabled:opacity-50"
+                className="flex-1 min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
               >
                 Create &amp; Link
               </button>
               <button
                 type="button"
                 onClick={() => setShowAddChild(false)}
-                className="px-3 py-2 text-xs text-[#52635C] border border-[#E5E1D6] bg-white rounded-md cursor-pointer"
+                className="min-h-11 px-3 py-2 text-xs text-[#475569] border border-[#E6E2D8] bg-white rounded-md cursor-pointer"
               >
                 Cancel
               </button>
@@ -301,7 +319,7 @@ export function GuardianPortal({
       </div>
 
       {/* Portal Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#F2EFE7] rounded-lg w-fit no-print">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F3F1EC] rounded-lg w-full sm:w-fit no-print">
         {(
           [
             { id: 'child', label: 'Child Progress & Reports' },
@@ -316,10 +334,10 @@ export function GuardianPortal({
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex-1 sm:flex-initial min-h-10 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-white text-[#0F4C3A] shadow-xs'
-                : 'text-[#52635C] hover:text-[#15221D]'
+                ? 'bg-white text-[#1E1B4B] font-semibold shadow-xs'
+                : 'text-[#475569] hover:text-[#1E1B4B]'
             }`}
           >
             {tab.label}
@@ -328,139 +346,147 @@ export function GuardianPortal({
       </div>
 
       {notice && (
-        <div className="px-4 py-2.5 text-xs font-medium text-[#0F4C3A] bg-white border border-[#0F4C3A]/30 rounded-md">
+        <div className="px-4 py-3 text-xs font-medium text-[#1E1B4B] bg-white border border-[#1E1B4B]/25 rounded-md">
           {notice}
+        </div>
+      )}
+
+      {activeTab === 'child' && !activeChild && (
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-8 text-center text-sm text-[#475569]">
+          Add a child profile above to track their live Quran classes, homework, and monthly reports.
         </div>
       )}
 
       {activeTab === 'child' && activeChild && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 space-y-6">
-            <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#F2EFE7] pb-3">
+            <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F3F1EC] pb-3">
                 <div>
-                  <h3 className="font-display text-lg font-semibold text-[#15221D]">
+                  <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
                     {activeChild.fullName} — Quran &amp; Attendance Summary
                   </h3>
-                  <p className="text-xs text-[#52635C]">
+                  <p className="text-xs text-[#475569]">
                     Mentor: {teachers.find((t) => t.id === activeChild.teacherId)?.name || 'Assigned'} ·{' '}
-                    Status: <span className="capitalize font-medium text-[#0F4C3A]">{activeChild.status}</span>
+                    Status:{' '}
+                    <span className="capitalize font-semibold text-[#1E1B4B]">
+                      {activeChild.status}
+                    </span>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E5E1D6] rounded-md hover:border-[#0F4C3A] cursor-pointer no-print"
+                  className="inline-flex items-center gap-1.5 min-h-10 px-3 py-1.5 text-xs font-medium text-[#1E1B4B] border border-[#E6E2D8] rounded-md hover:border-[#1E1B4B] cursor-pointer no-print"
                 >
-                  <Printer className="w-3.5 h-3.5" />
+                  <Printer className="w-3.5 h-3.5 text-[#F59E0B]" />
                   <span>Print</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-4 text-xs">
-                <div className="p-3 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md">
-                  <p className="text-[#52635C]">Current Surah</p>
-                  <p className="font-semibold text-[#15221D] mt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-xs">
+                <div className="p-3 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md">
+                  <p className="text-[#5C4033]">Current Surah</p>
+                  <p className="font-semibold text-[#1E1B4B] mt-1">
                     {activeChild.quranProgress.currentSurah}
                   </p>
                 </div>
-                <div className="p-3 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md">
-                  <p className="text-[#52635C]">Sabak</p>
-                  <p className="font-semibold text-[#15221D] mt-1">
+                <div className="p-3 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md">
+                  <p className="text-[#5C4033]">Sabak</p>
+                  <p className="font-semibold text-[#1E1B4B] mt-1">
                     {activeChild.quranProgress.hifzSabak}
                   </p>
                 </div>
-                <div className="p-3 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md">
-                  <p className="text-[#52635C]">Tajweed Level</p>
-                  <p className="font-mono font-semibold text-[#0F4C3A] mt-1 tabular-nums">
+                <div className="p-3 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md">
+                  <p className="text-[#5C4033]">Tajweed Level</p>
+                  <p className="font-mono font-semibold text-[#D97706] mt-1 tabular-nums">
                     {activeChild.quranProgress.tajweedLevel}%
                   </p>
                 </div>
               </div>
 
-              {/* Monthly Reports for this Child */}
               <div className="pt-2 space-y-3">
-                <p className="text-xs font-semibold text-[#15221D]">Published Monthly Reports</p>
+                <p className="text-xs font-semibold text-[#1E1B4B]">Published Monthly Reports</p>
                 {childReports.map((rep) => (
                   <div
                     key={rep.id}
-                    className="p-4 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md space-y-2 text-xs"
+                    className="p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-2 text-xs"
                   >
-                    <div className="flex items-center justify-between font-mono tabular-nums">
-                      <span className="font-semibold text-[#B08D57]">{rep.monthKey}</span>
-                      <span className="text-[#0F4C3A]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                      <span className="font-semibold text-[#D97706]">{rep.monthKey}</span>
+                      <span className="text-[#1E1B4B]">
                         Attendance {rep.attendanceRate}% · Tajweed {rep.tajweedRating}/5 · Hifz{' '}
                         {rep.memorizationRating}/5
                       </span>
                     </div>
-                    <p className="font-semibold text-[#15221D]">{rep.quranMilestone}</p>
-                    <p className="text-[#52635C] leading-relaxed">{rep.characterReflection}</p>
+                    <p className="font-semibold text-[#1E1B4B]">{rep.quranMilestone}</p>
+                    <p className="text-[#475569] leading-relaxed">{rep.characterReflection}</p>
                   </div>
                 ))}
                 {childReports.length === 0 && (
-                  <p className="text-xs text-[#52635C]">No monthly report published yet for this child.</p>
+                  <p className="text-xs text-[#475569]">No monthly report published yet for this child.</p>
                 )}
               </div>
             </div>
           </div>
 
           <div className="lg:col-span-5 space-y-6">
-            <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-3">
-              <h3 className="font-display text-lg font-semibold text-[#15221D] border-b border-[#F2EFE7] pb-2">
+            <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-3">
+              <h3 className="font-display text-lg font-bold text-[#1E1B4B] border-b border-[#F3F1EC] pb-2">
                 Upcoming 1-on-1 Classes
               </h3>
-              <div className="divide-y divide-[#F2EFE7]">
+              <div className="divide-y divide-[#F3F1EC]">
                 {childSessions.map((ses) => (
                   <div key={ses.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                     <div>
-                      <p className="font-mono font-medium text-[#15221D] tabular-nums">
+                      <p className="font-mono font-medium text-[#1E1B4B] tabular-nums">
                         {formatLocal(ses.scheduledStartUtc)}
                       </p>
-                      <p className="text-[#52635C] capitalize">{ses.status}</p>
+                      <p className="text-[#475569] capitalize">{ses.status}</p>
                     </div>
-                    {ses.status === 'scheduled' && (
+                    {ses.status === 'scheduled' && isSafeExternalUrl(ses.meetLink) && (
                       <a
                         href={ses.meetLink}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#0F4C3A] font-semibold hover:underline"
+                        className="inline-flex items-center gap-1 min-h-9 px-2.5 text-[#1E1B4B] font-semibold hover:underline"
                       >
-                        <Video className="w-3.5 h-3.5" />
+                        <Video className="w-3.5 h-3.5 text-[#F59E0B]" />
                         <span>Meet</span>
                       </a>
                     )}
                   </div>
                 ))}
                 {childSessions.length === 0 && (
-                  <p className="py-4 text-xs text-[#52635C]">No classes scheduled yet.</p>
+                  <p className="py-4 text-xs text-[#475569]">No classes scheduled yet.</p>
                 )}
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-3">
-              <h3 className="font-display text-lg font-semibold text-[#15221D] border-b border-[#F2EFE7] pb-2">
+            <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-3">
+              <h3 className="font-display text-lg font-bold text-[#1E1B4B] border-b border-[#F3F1EC] pb-2">
                 Homework Status
               </h3>
-              <div className="divide-y divide-[#F2EFE7] text-xs">
+              <div className="divide-y divide-[#F3F1EC] text-xs">
                 {childHomework.map((hw) => (
                   <div key={hw.id} className="py-2.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[#15221D]">{hw.title}</span>
+                      <span className="font-medium text-[#1E1B4B]">{hw.title}</span>
                       <span
                         className={`capitalize font-semibold ${
                           hw.status === 'submitted' || hw.status === 'reviewed'
                             ? 'text-[#15803D]'
-                            : 'text-[#B45309]'
+                            : 'text-[#D97706]'
                         }`}
                       >
                         {hw.status}
                       </span>
                     </div>
-                    <p className="text-[#52635C] font-mono tabular-nums">Due {hw.dueDate}</p>
+                    <p className="text-[#475569] font-mono tabular-nums">Due {hw.dueDate}</p>
                   </div>
                 ))}
                 {childHomework.length === 0 && (
-                  <p className="py-4 text-[#52635C]">No homework tasks assigned.</p>
+                  <p className="py-4 text-[#475569]">No homework tasks assigned.</p>
                 )}
               </div>
             </div>
@@ -468,142 +494,229 @@ export function GuardianPortal({
         </div>
       )}
 
-      {activeTab === 'schedule' && activeChild && (
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-5">
-          <div>
-            <h3 className="font-display text-lg font-semibold text-[#15221D]">
-              Book 1-on-1 Session for {activeChild.fullName}
-            </h3>
-            <p className="text-xs text-[#52635C]">
-              Times shown in your family timezone ({guardian?.timezone || 'UTC'})
-            </p>
-          </div>
+      {activeTab === 'schedule' && (
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
+          {!activeChild ? (
+            <p className="text-sm text-[#475569]">Add a child profile first to schedule 1-on-1 classes.</p>
+          ) : (
+            <>
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
+                  Book 1-on-1 Session for {activeChild.fullName}
+                </h3>
+                <p className="text-xs text-[#475569]">
+                  Times shown in your family timezone ({guardian?.timezone || 'UTC'})
+                </p>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {slots.slice(0, 12).map((slot) => {
-              const active = slot.utcIso === selectedSlotUtc;
-              return (
+              {slots.length === 0 ? (
+                <p className="text-xs text-[#475569] bg-[#FAF9F6] border border-[#E6E2D8] rounded-md p-4">
+                  No open teacher windows are published yet. Your assigned mentor can publish weekly slots from the Teacher Portal.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {slots.slice(0, 12).map((slot) => {
+                    const active = slot.utcIso === selectedSlotUtc;
+                    return (
+                      <button
+                        key={`${slot.teacherId}-${slot.utcIso}`}
+                        type="button"
+                        onClick={() => setSelectedSlotUtc(slot.utcIso)}
+                        className={`min-h-12 p-3 text-start rounded-md border text-xs transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1E1B4B] text-[#FAF9F6] border-[#1E1B4B]'
+                            : 'bg-[#FAF9F6] text-[#1E293B] border-[#E6E2D8] hover:border-[#1E1B4B]'
+                        }`}
+                      >
+                        <p className="font-mono font-medium tabular-nums">{formatLocal(slot.utcIso)}</p>
+                        <p className={active ? 'text-[#FAF9F6]/80' : 'text-[#475569]'}>
+                          {slot.teacherName}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex justify-end">
                 <button
-                  key={`${slot.teacherId}-${slot.utcIso}`}
                   type="button"
-                  onClick={() => setSelectedSlotUtc(slot.utcIso)}
-                  className={`p-3 text-start rounded-md border text-xs transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
-                      : 'bg-[#FAF8F3] text-[#15221D] border-[#E5E1D6] hover:border-[#0F4C3A]'
-                  }`}
+                  disabled={!selectedSlotUtc || busy}
+                  onClick={handleBookChildSession}
+                  className="inline-flex items-center gap-2 min-h-11 px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
                 >
-                  <p className="font-mono font-medium tabular-nums">{formatLocal(slot.utcIso)}</p>
-                  <p className={active ? 'text-white/80' : 'text-[#52635C]'}>{slot.teacherName}</p>
+                  <Calendar className="w-4 h-4 text-[#F59E0B]" />
+                  <span>{busy ? 'Scheduling...' : 'Confirm Session & Meet Link'}</span>
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              disabled={!selectedSlotUtc || busy}
-              onClick={handleBookChildSession}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer disabled:opacity-50"
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>{busy ? 'Scheduling...' : 'Confirm Session & Meet Link'}</span>
-            </button>
-          </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {activeTab === 'billing' && (
-        <div className="bg-white border border-[#E5E1D6] rounded-lg overflow-hidden">
-          <div className="p-6 border-b border-[#E5E1D6] flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg overflow-hidden">
+          <div className="p-5 sm:p-6 border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="font-display text-lg font-semibold text-[#15221D]">
+              <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
                 Unified Family Tuition Ledger
               </h3>
-              <p className="text-xs text-[#52635C]">
+              <p className="text-xs text-[#475569]">
                 All linked children’s monthly invoices and Stripe payment links in one place
               </p>
             </div>
-            <p className="font-mono text-sm font-semibold text-[#15221D] tabular-nums">
+            <p className="font-mono text-sm font-semibold text-[#1E1B4B] tabular-nums">
               Active Monthly Total: ${totalMonthlyUsd}/mo
             </p>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead className="bg-[#FAF8F3] border-b border-[#E5E1D6] text-[#52635C]">
-                <tr>
-                  <th className="px-6 py-3 text-start font-medium">Child</th>
-                  <th className="px-4 py-3 text-start font-medium">Month</th>
-                  <th className="px-4 py-3 text-end font-medium">Amount</th>
-                  <th className="px-4 py-3 text-start font-medium">Status</th>
-                  <th className="px-6 py-3 text-end font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F2EFE7]">
+          {state.payments.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#475569]">
+              No tuition invoices generated yet.
+            </div>
+          ) : (
+            <>
+              {/* Mobile Stacked Cards */}
+              <div className="md:hidden divide-y divide-[#F3F1EC]">
                 {state.payments.map((pay) => {
                   const child = children.find((c) => c.id === pay.studentId);
                   return (
-                    <tr key={pay.id} className="hover:bg-[#FAF8F3]/60">
-                      <td className="px-6 py-3.5 font-medium text-[#15221D]">
-                        {child?.fullName || pay.studentId}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono tabular-nums text-[#52635C]">
-                        {pay.monthKey}
-                      </td>
-                      <td className="px-4 py-3.5 text-end font-mono font-semibold text-[#15221D] tabular-nums">
-                        ${pay.amountUsd}
-                      </td>
-                      <td className="px-4 py-3.5 capitalize font-semibold">
-                        <span
-                          className={
-                            pay.status === 'paid'
-                              ? 'text-[#15803D]'
-                              : pay.status === 'scholarship'
-                                ? 'text-[#0F4C3A]'
-                                : 'text-[#B45309]'
-                          }
-                        >
-                          {pay.status}
-                        </span>
-                      </td>
-                      <td className="px-6 py-3.5 text-end">
-                        {pay.status === 'due' ? (
-                          <div className="inline-flex items-center gap-2">
-                            {pay.stripePaymentLink && (
-                              <a
-                                href={pay.stripePaymentLink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded whitespace-nowrap"
-                              >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>Pay Stripe</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleMarkPaid(pay.id)}
-                              className="px-2.5 py-1.5 font-medium text-[#15221D] border border-[#E5E1D6] hover:border-[#0F4C3A] rounded cursor-pointer whitespace-nowrap"
+                    <div key={pay.id} className="p-4 space-y-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-[#1E1B4B]">
+                            {child?.fullName || pay.studentId}
+                          </p>
+                          <p className="font-mono text-[#5C4033] tabular-nums">{pay.monthKey}</p>
+                        </div>
+                        <div className="text-end">
+                          <p className="font-mono text-sm font-semibold text-[#1E1B4B] tabular-nums">
+                            ${pay.amountUsd}
+                          </p>
+                          <p
+                            className={`capitalize font-semibold ${
+                              pay.status === 'paid'
+                                ? 'text-[#15803D]'
+                                : pay.status === 'scholarship'
+                                  ? 'text-[#1E1B4B]'
+                                  : 'text-[#D97706]'
+                            }`}
+                          >
+                            {pay.status}
+                          </p>
+                        </div>
+                      </div>
+
+                      {pay.status === 'due' ? (
+                        <div className="flex flex-wrap gap-2">
+                          {isSafeExternalUrl(pay.stripePaymentLink) && (
+                            <a
+                              href={pay.stripePaymentLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-11 px-3 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md whitespace-nowrap"
                             >
-                              Confirm Paid
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[#52635C] font-mono tabular-nums">
-                            {pay.paidAt ? `Paid ${pay.paidAt.slice(0, 10)}` : 'Settled'}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
+                              <CreditCard className="w-3.5 h-3.5 text-[#F59E0B]" />
+                              <span>Pay Stripe</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleMarkPaid(pay.id)}
+                            className="flex-1 min-h-11 px-3 py-2 font-medium text-[#1E1B4B] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer whitespace-nowrap"
+                          >
+                            Confirm Paid
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-[#475569] font-mono tabular-nums">
+                          {pay.paidAt ? `Paid ${pay.paidAt.slice(0, 10)}` : 'Settled'}
+                        </p>
+                      )}
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-start text-xs">
+                  <thead className="bg-[#FAF9F6] border-b border-[#E6E2D8] text-[#5C4033]">
+                    <tr>
+                      <th className="px-6 py-3 text-start font-medium">Child</th>
+                      <th className="px-4 py-3 text-start font-medium">Month</th>
+                      <th className="px-4 py-3 text-end font-medium">Amount</th>
+                      <th className="px-4 py-3 text-start font-medium">Status</th>
+                      <th className="px-6 py-3 text-end font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F3F1EC]">
+                    {state.payments.map((pay) => {
+                      const child = children.find((c) => c.id === pay.studentId);
+                      return (
+                        <tr key={pay.id} className="hover:bg-[#FAF9F6]/60">
+                          <td className="px-6 py-3.5 font-medium text-[#1E1B4B]">
+                            {child?.fullName || pay.studentId}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono tabular-nums text-[#475569]">
+                            {pay.monthKey}
+                          </td>
+                          <td className="px-4 py-3.5 text-end font-mono font-semibold text-[#1E1B4B] tabular-nums">
+                            ${pay.amountUsd}
+                          </td>
+                          <td className="px-4 py-3.5 capitalize font-semibold">
+                            <span
+                              className={
+                                pay.status === 'paid'
+                                  ? 'text-[#15803D]'
+                                  : pay.status === 'scholarship'
+                                    ? 'text-[#1E1B4B]'
+                                    : 'text-[#D97706]'
+                              }
+                            >
+                              {pay.status}
+                            </span>
+                          </td>
+                          <td className="px-6 py-3.5 text-end">
+                            {pay.status === 'due' ? (
+                              <div className="inline-flex items-center gap-2">
+                                {isSafeExternalUrl(pay.stripePaymentLink) && (
+                                  <a
+                                    href={pay.stripePaymentLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded whitespace-nowrap"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                    <span>Pay Stripe</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleMarkPaid(pay.id)}
+                                  className="px-2.5 py-1.5 font-medium text-[#1E1B4B] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded cursor-pointer whitespace-nowrap"
+                                >
+                                  Confirm Paid
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[#475569] font-mono tabular-nums">
+                                {pay.paidAt ? `Paid ${pay.paidAt.slice(0, 10)}` : 'Settled'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

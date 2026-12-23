@@ -1,7 +1,7 @@
-# Tazdeed.com — One-Click Supabase ও Google Apps Script সেটআপ গাইডলাইন (বাংলা)
+# Tazdeed — One-Click Supabase ও Google Apps Script সেটআপ গাইডলাইন (বাংলা)
 
-**ডকুমেন্ট ভার্সন:** v1.1.0  
-**Single Source of Truth:** এই গাইডলাইন, Supabase SQL স্কিমা (`/supabase/schema.sql`), এবং Google Apps Script (`/automation/tazdeed-apps-script.gs`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & বাংলা গাইড** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
+**ডকুমেন্ট ভার্সন:** v1.2.0  
+**Single Source of Truth:** এই গাইডলাইন, Supabase SQL স্কিমা (`/supabase/schema.sql`), এবং Google Apps Script (`/automation/tazdeed-apps-script.gs`) সবসময় এই রেপোর ভেতরে এক জায়গায় আপডেটেড থাকে—এবং Tazdeed Admin ড্যাশবোর্ডের **One-Click Setup & ব্র্যান্ড কিট** ট্যাব সরাসরি এই ফাইলগুলো থেকেই লোড হয়।
 
 ---
 
@@ -97,4 +97,4 @@
 - **সমস্যা: `Invalid SUPABASE_URL` দেখায়** → নিশ্চিত করুন URL-টি `https://` দিয়ে শুরু হয়েছে এবং `postgres://` কানেকশন স্ট্রিং নয়।
 - **সমস্যা: Google Sheet-এ `Tazdeed Sync` মেনু আসছে না** → Apps Script সেভ (`Ctrl+S`) করে Google Sheet ব্রাউজার ট্যাবটি রিফ্রেশ করুন এবং ৫ সেকেন্ড অপেক্ষা করুন।
 - **সমস্যা: `Supabase HTTP 404` বা `relation does not exist`** → আগে Supabase SQL Editor-এ `/supabase/schema.sql` সম্পূর্ণ রান করা হয়েছে কিনা যাচাই করুন।
-- **সমস্যা: খালি Supabase-এ ওয়েবসাইটে কোনো কোর্স দেখাচ্ছে না** → যেহেতু স্কিমা ইচ্ছাকৃতভাবে খালি রাখা হয়েছে, তাই আপনি Google Sheet-এ কোর্স লিখে `Smart Sync` করুন অথবা Admin ড্যাশবোর্ডের **Setup** ট্যাব থেকে ঐচ্ছিক **Seed Starter Catalog** বাটনে ক্লিক করে প্রাথমিক ৫টি কোর্স ও ৪টি প্যাকেজ এক ক্লিকে যোগ করতে পারেন।
+- **সমস্যা: নতুন ডেটাবেজে ওয়েবসাইটে কোনো কোর্স বা প্যাকেজ দেখাচ্ছে না** → Tazdeed-এ কোনো হার্ডকোডেড ডেমো ডেটা রাখা হয়নি। Admin পোর্টালে লগ-ইন করে **Courses & Packages**, **Teachers**, এবং **Site Settings** ট্যাব থেকে আপনার আসল কোর্স, প্যাকেজ, শিক্ষক ও হোমপেজ টেক্সট যোগ করুন (অথবা Google Sheet-এ লিখে `Smart Sync` চালান)।

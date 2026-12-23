@@ -114,12 +114,12 @@ const EN_UI: UiDictionary = {
   programsTitle: 'Private 1-on-1 Curriculum Tracks',
   programsSubtitle:
     'Every track adapts to the learner’s pace, schedule, and age—with onboarding flows configurable from the academy dashboard.',
-  instructorsTitle: 'Founding Mentors',
+  instructorsTitle: 'Academy Mentors',
   instructorsSubtitle:
-    'Begin directly with our founding brothers—combining classical Quranic preservation with warm conversational English mentorship.',
+    'Learn directly with dedicated Hafiz and scholarly educators uniting classical Quranic mastery with clear modern mentorship.',
   tuitionTitle: 'Transparent Monthly Tuition',
   tuitionSubtitle:
-    'Simple 1-on-1 monthly plans from $60 to $195 with flexible timezone scheduling and Stripe billing.',
+    'Flexible 1-on-1 monthly plans with timezone-aware scheduling and direct Stripe billing.',
   perMonth: '/ month',
   sessionsWeek: 'sessions / week',
   minutesEach: 'min each',
@@ -127,7 +127,7 @@ const EN_UI: UiDictionary = {
   portalBannerDesc:
     'Sign in as Student, Guardian (multi-child family hub), Teacher, or Admin to manage live Google Meet sessions, Quran progress, homework, Stripe billing, and Supabase ↔ Google Sheets sync.',
   openPortalBtn: 'Open LMS Portal',
-  footerTagline: 'Tazdeed.com · Private 1-on-1 Quran & Islamic Education Worldwide',
+  footerTagline: 'Tazdeed · Private 1-on-1 Quran & Islamic Education Worldwide',
   fallbackNotice: 'English default',
   flowLabels: {
     trial_then_subscribe: 'Free Trial → Monthly Plan',
@@ -154,21 +154,21 @@ const BN_UI: Partial<UiDictionary> = {
   heroKicker: '১-অন-১ প্রাইভেট অনলাইন ইসলামিক একাডেমি · বিশ্বের যেকোনো প্রান্ত থেকে',
   heroTitle: 'শুদ্ধ কুরআন শিক্ষা ও সুস্থ সংস্কৃতির সমন্বয়ে প্রজন্ম গড়ার ১-অন-১ পাঠশালা।',
   heroSubtitle:
-    'শিশু থেকে প্রবীণ—সব বয়সের শিক্ষার্থীর জন্য ইংরেজিতে সাবলীল হাফেজ ও আলেম মেন্টরদের তত্ত্বাবধানে ফ্লেক্সিবল ১-অন-১ কুরআন, তাজবীদ, হিফজ ও দ্বীনি শিক্ষা।',
+    'শিশু থেকে প্রবীণ—সব বয়সের শিক্ষার্থীর জন্য অভিজ্ঞ হাফেজ ও আলেম মেন্টরদের তত্ত্বাবধানে ফ্লেক্সিবল ১-অন-১ কুরআন, তাজবীদ, হিফজ ও আধুনিক ইসলামিক শিক্ষা।',
   heroPrimaryCta: 'ফ্রি ট্রায়াল বুক করুন',
   heroSecondaryCta: 'LMS পোর্টাল দেখুন',
   visionTitle: 'ধাপে ধাপে শিক্ষা ও সংস্কৃতিতে একটি দীর্ঘমেয়াদী পরিবর্তন।',
   visionSubtitle:
-    'ছোট কিন্তু কার্যকর ১-অন-১ পদক্ষেপ দিয়ে শুরু করে নিজস্ব কারিকুলাম, এডটেক প্ল্যাটফর্ম এবং অফলাইন শিক্ষাপ্রতিষ্ঠান গড়ে তোলার পথে Tazdeed।',
+    'কার্যকর ১-অন-১ শিক্ষার মাধ্যমে নিজস্ব কারিকুলাম, আধুনিক এডটেক প্ল্যাটফর্ম এবং আন্তর্জাতিক শিক্ষাপ্রতিষ্ঠান গড়ে তোলার পথে Tazdeed।',
   programsTitle: '১-অন-১ প্রাইভেট কারিকুলাম ট্র্যাক',
   programsSubtitle:
     'শিক্ষার্থীর বয়স, সময় ও চাহিদা অনুযায়ী প্রতিটি কোর্স সাজানো—এবং ড্যাশবোর্ড থেকে প্রতিটি কোর্সের ভর্তি প্রক্রিয়া নিয়ন্ত্রণযোগ্য।',
-  instructorsTitle: 'প্রতিষ্ঠাতা শিক্ষকবৃন্দ',
+  instructorsTitle: 'আমাদের শিক্ষকবৃন্দ',
   instructorsSubtitle:
-    'শুরুতেই আমাদের প্রতিষ্ঠাতা দুই ভাইয়ের সরাসরি তত্ত্বাবধানে কুরআন ও আধুনিক চিন্তার সমন্বিত মেন্টরশিপ।',
+    'কুরআন হিফজ, তাজবীদ ও আধুনিক শিক্ষাদানে দক্ষ মেন্টরদের সরাসরি ১-অন-১ তত্ত্বাবধানে পড়াশোনা করুন।',
   tuitionTitle: 'স্বচ্ছ মাসিক টিউশন প্যাকেজ',
   tuitionSubtitle:
-    'মাসে $৬০ থেকে $১৯৫-এর মধ্যে ফ্লেক্সিবল টাইমজোন ও Stripe পেমেন্টসহ ১-অন-১ প্রাইভেট টিউশন।',
+    'ফ্লেক্সিবল টাইমজোন সিডিউল ও নিরাপদ Stripe পেমেন্টসহ ১-অন-১ প্রাইভেট মাসিক টিউশন পরিকল্পনা।',
   perMonth: '/ মাস',
   sessionsWeek: 'সেশন / সপ্তাহ',
   minutesEach: 'মিনিট করে',
@@ -176,7 +176,7 @@ const BN_UI: Partial<UiDictionary> = {
   portalBannerDesc:
     'লাইভ Google Meet ক্লাস, কুরআন প্রগ্রেস, হোমওয়ার্ক, একাধিক সন্তানের ফ্যামিলি ড্যাশবোর্ড, Stripe পেমেন্ট এবং Supabase ↔ Google Sheets টু-ওয়ে সিঙ্ক পরিচালনা করুন।',
   openPortalBtn: 'LMS পোর্টালে প্রবেশ করুন',
-  footerTagline: 'Tazdeed.com · বিশ্বব্যাপী ১-অন-১ কুরআন ও ইসলামিক শিক্ষা',
+  footerTagline: 'Tazdeed · বিশ্বব্যাপী ১-অন-১ কুরআন ও ইসলামিক শিক্ষা',
   fallbackNotice: 'ডিফল্ট ইংরেজি',
   flowLabels: {
     trial_then_subscribe: 'ফ্রি ট্রায়াল → মাসিক প্ল্যান',
@@ -203,7 +203,7 @@ const AR_UI: Partial<UiDictionary> = {
   heroKicker: 'أكاديمية إسلامية خاصة عبر الإنترنت ١-إلى-١ · لجميع الأعمار حول العالم',
   heroTitle: 'إتقان القرآن الكريم وبناء الشخصية المتوازنة، طالبًا تلو الآخر.',
   heroSubtitle:
-    'تجمع تزدِيد المتعلمين من جميع الأعمار مع حفاظ ومعلمين متقنين للغة الإنجليزية في دروس فردية مرنة للقرآن والتجويد والحفظ والتربية الإسلامية المعاصرة.',
+    'تجمع تزدِيد المتعلمين من جميع الأعمار مع حفاظ ومعلمين متقنين في دروس فردية مرنة للقرآن والتجويد والحفظ والتربية الإسلامية المعاصرة.',
   heroPrimaryCta: 'احجز حصة تجريبية مجانية',
   heroSecondaryCta: 'استكشف بوابات النظام',
   visionTitle: 'بناء نهضة تعليمية وثقافية بخطوات ثابتة ومدروسة.',
@@ -212,12 +212,12 @@ const AR_UI: Partial<UiDictionary> = {
   programsTitle: 'مسارات المناهج الفردية',
   programsSubtitle:
     'يتكيّف كل مسار مع عمر الطالب ومستواه وتوقيته، مع مرونة ضبط خطوات التسجيل مباشرة من لوحة التحكم.',
-  instructorsTitle: 'المعلمون المؤسسون',
+  instructorsTitle: 'المعلمون في الأكاديمية',
   instructorsSubtitle:
-    'تعلّم مباشرة مع فريقنا المؤسس الذي يجمع بين حفظ كتاب الله والتوجيه التربوي الحديث.',
+    'تعلّم مباشرة مع نخبة من الحفاظ والمعلمين الذين يجمعون بين إتقان كتاب الله والتوجيه التربوي الحديث.',
   tuitionTitle: 'باقات شهرية واضحة ومرنة',
   tuitionSubtitle:
-    'خطط تعليم فردي من 60 إلى 195 دولارًا شهريًا مع جدولة تلقائية حسب منطقتك الزمنية ودفع آمن عبر Stripe.',
+    'خطط تعليم فردي مرنة مع جدولة تلقائية حسب منطقتك الزمنية ودفع آمن عبر Stripe.',
   perMonth: '/ شهريًا',
   sessionsWeek: 'حصص / أسبوع',
   minutesEach: 'دقيقة للحصة',
@@ -225,7 +225,7 @@ const AR_UI: Partial<UiDictionary> = {
   portalBannerDesc:
     'بوابات منفصلة للطالب، وولي الأمر لمتابعة عدة أبناء، والمعلم، والإدارة مع مزامنة ثنائية الاتجاه بين Supabase وGoogle Sheets.',
   openPortalBtn: 'افتح بوابة التعليم',
-  footerTagline: 'Tazdeed.com · تعليم القرآن والدراسات الإسلامية الفردية حول العالم',
+  footerTagline: 'Tazdeed · تعليم القرآن والدراسات الإسلامية الفردية حول العالم',
   fallbackNotice: 'الافتراضي بالإنجليزية',
   flowLabels: {
     trial_then_subscribe: 'حصة تجريبية ← اشتراك شهري',

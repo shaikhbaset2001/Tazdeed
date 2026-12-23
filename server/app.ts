@@ -5,12 +5,19 @@ import type {
   Course,
   OnboardingFlowType,
   OnboardingRequest,
+  SiteSettings,
   Student,
+  Teacher,
   TuitionPackage,
   UserRole,
 } from '../src/types/tazdeed.js';
 import { repo } from './repo.js';
-import { sanitizeExternalUrl, signSessionToken, verifySessionToken } from './store.js';
+import {
+  getFounderAdminEmail,
+  sanitizeExternalUrl,
+  signSessionToken,
+  verifySessionToken,
+} from './store.js';
 
 interface AuthedRequest extends Request {
   session?: Omit<AuthSession, 'token'>;
@@ -107,7 +114,7 @@ export function createApiApp(): Express {
         role: 'admin',
         actorId: 'admin_founder',
         displayName: 'Academy Admin',
-        email: 'contact.knltc@gmail.com',
+        email: getFounderAdminEmail(),
       });
       res.status(201).json({ session });
     })
@@ -127,6 +134,7 @@ export function createApiApp(): Express {
         const googleAccessToken =
           typeof req.body?.googleAccessToken === 'string' ? req.body.googleAccessToken.trim() : '';
         const validPass = await repo.verifyAdminPasscode(passcode);
+        const founderEmail = getFounderAdminEmail();
 
         let validFounderGoogle = false;
         if (!validPass && googleAccessToken) {
@@ -136,7 +144,7 @@ export function createApiApp(): Express {
             });
             if (userInfoRes.ok) {
               const info = (await userInfoRes.json()) as { email?: string; email_verified?: boolean };
-              if (info.email_verified && info.email?.toLowerCase() === 'contact.knltc@gmail.com') {
+              if (info.email_verified && info.email?.toLowerCase() === founderEmail) {
                 validFounderGoogle = true;
               }
             }
@@ -153,7 +161,7 @@ export function createApiApp(): Express {
           role: 'admin',
           actorId: 'admin_founder',
           displayName: 'Academy Admin',
-          email: 'contact.knltc@gmail.com',
+          email: founderEmail,
         });
         res.json({ session });
         return;
@@ -309,9 +317,7 @@ export function createApiApp(): Express {
         notes,
         status: requestedSlotUtc ? 'trial_booked' : 'new',
         googleEventId,
-        meetLink:
-          meetLink ??
-          (requestedSlotUtc ? `https://meet.google.com/tzd-${crypto.randomBytes(3).toString('hex')}` : undefined),
+        meetLink,
         createdAt: now,
         updatedAt: now,
       };
@@ -355,9 +361,9 @@ export function createApiApp(): Express {
 
       const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
       const age = Number(req.body?.age);
-      const courseId = typeof req.body?.courseId === 'string' ? req.body.courseId : snap.courses[0].id;
-      const packageId = typeof req.body?.packageId === 'string' ? req.body.packageId : snap.packages[0].id;
-      const teacherId = typeof req.body?.teacherId === 'string' ? req.body.teacherId : snap.teachers[0].id;
+      const courseId = typeof req.body?.courseId === 'string' ? req.body.courseId : snap.courses[0]?.id || '';
+      const packageId = typeof req.body?.packageId === 'string' ? req.body.packageId : snap.packages[0]?.id || '';
+      const teacherId = typeof req.body?.teacherId === 'string' ? req.body.teacherId : snap.teachers[0]?.id || '';
 
       if (!fullName || !Number.isFinite(age) || age < 3 || age > 100) {
         res.status(400).json({ error: 'Valid child full name and age are required.' });
@@ -377,8 +383,8 @@ export function createApiApp(): Express {
         preferredLanguage: guardian.preferredLanguage,
         courseId,
         teacherId,
-        packageId: pkg.id,
-        monthlyFeeUsd: pkg.monthlyFeeUsd,
+        packageId: pkg?.id || '',
+        monthlyFeeUsd: pkg?.monthlyFeeUsd ?? 0,
         status: 'trial',
         quranProgress: {
           currentSurah: 'Surah Al-Fatihah (1)',
@@ -443,7 +449,7 @@ export function createApiApp(): Express {
         durationMins: 45,
         status: 'scheduled' as const,
         googleEventId,
-        meetLink: meetLink ?? `https://meet.google.com/tzd-${crypto.randomBytes(3).toString('hex')}`,
+        meetLink: meetLink ?? '',
         updatedAt: new Date().toISOString(),
       };
       await repo.upsertSession(session);
@@ -547,7 +553,7 @@ export function createApiApp(): Express {
             scheduledStartUtc: now,
             durationMins: 45,
             status: 'completed' as const,
-            meetLink: `https://meet.google.com/tzd-${student.id.slice(-4)}`,
+            meetLink: '',
             surahAyahCovered,
             sabakNote,
             tajweedScore,
@@ -645,11 +651,11 @@ export function createApiApp(): Express {
           ? req.body.teacherId
           : req.session!.role === 'teacher'
             ? req.session!.actorId
-            : snap.teachers[0].id;
+            : snap.teachers[0]?.id || '';
       const packageId =
         typeof req.body?.packageId === 'string' && req.body.packageId
           ? req.body.packageId
-          : request.packageId ?? snap.packages[1]?.id ?? snap.packages[0].id;
+          : request.packageId ?? snap.packages[0]?.id ?? '';
       const pkg = snap.packages.find((p) => p.id === packageId) ?? snap.packages[0];
       const isScholarship = request.flowType === 'free_scholarship';
       const now = new Date().toISOString();
@@ -665,8 +671,8 @@ export function createApiApp(): Express {
         preferredLanguage: request.preferredLanguage,
         courseId: request.courseId,
         teacherId,
-        packageId: pkg.id,
-        monthlyFeeUsd: isScholarship ? 0 : pkg.monthlyFeeUsd,
+        packageId: pkg?.id || '',
+        monthlyFeeUsd: isScholarship ? 0 : pkg?.monthlyFeeUsd ?? 0,
         status: isScholarship ? 'scholarship' : 'active',
         quranProgress: {
           currentSurah: 'Surah Al-Fatihah (1)',
@@ -712,11 +718,11 @@ export function createApiApp(): Express {
         id: makeId('pay'),
         studentId,
         guardianId: linkedGuardianId,
-        packageId: pkg.id,
+        packageId: pkg?.id || '',
         monthKey: now.slice(0, 7),
-        amountUsd: isScholarship ? 0 : pkg.monthlyFeeUsd,
+        amountUsd: isScholarship ? 0 : pkg?.monthlyFeeUsd ?? 0,
         status: isScholarship ? ('scholarship' as const) : ('due' as const),
-        stripePaymentLink: sanitizeExternalUrl(pkg.flowConfig.stripePaymentLink),
+        stripePaymentLink: sanitizeExternalUrl(pkg?.flowConfig.stripePaymentLink),
         updatedAt: now,
       };
       await repo.upsertPayment(payment);
@@ -728,7 +734,57 @@ export function createApiApp(): Express {
     })
   );
 
-  // ── Admin Endpoints ─────────────────────────────────────────────────────────
+  // ── Admin Endpoints (Full CRUD for Courses, Packages, Teachers & Site Settings) ──
+  app.post(
+    '/api/admin/courses',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const snap = await repo.getSnapshot();
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const subtitle = typeof req.body?.subtitle === 'string' ? req.body.subtitle.trim() : '';
+      const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      const ageGroup = typeof req.body?.ageGroup === 'string' ? req.body.ageGroup.trim() : 'All Ages';
+      const onboardingFlow = VALID_FLOWS.includes(req.body?.onboardingFlow)
+        ? (req.body.onboardingFlow as OnboardingFlowType)
+        : 'trial_then_subscribe';
+      const focusAreas = Array.isArray(req.body?.focusAreas)
+        ? (req.body.focusAreas as unknown[]).map((x) => String(x).trim()).filter(Boolean)
+        : [];
+      const imageUrl = sanitizeExternalUrl(req.body?.imageUrl);
+      const stripePaymentLink = sanitizeExternalUrl(req.body?.stripePaymentLink);
+
+      if (!title) {
+        res.status(400).json({ error: 'Course title is required.' });
+        return;
+      }
+
+      const id = makeId('crs');
+      const slugBase = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'track';
+      const course: Course = {
+        id,
+        slug: `${slugBase}-${id.slice(-4)}`,
+        order: snap.courses.length + 1,
+        imageUrl,
+        focusAreas,
+        onboardingFlow,
+        flowConfig: stripePaymentLink ? { stripePaymentLink } : {},
+        isPublished: req.body?.isPublished !== false,
+        translations: {
+          en: {
+            title,
+            subtitle,
+            description,
+            ageGroup,
+            ctaLabel: typeof req.body?.ctaLabel === 'string' ? req.body.ctaLabel.trim() || undefined : undefined,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.upsertCourse(course);
+      res.status(201).json({ course });
+    })
+  );
+
   app.put(
     '/api/admin/courses/:id',
     requireAuth(['admin']),
@@ -742,6 +798,13 @@ export function createApiApp(): Express {
       const payload = req.body as Partial<Course>;
       const updated: Course = {
         ...course,
+        imageUrl:
+          payload.imageUrl !== undefined
+            ? sanitizeExternalUrl(payload.imageUrl)
+            : course.imageUrl,
+        focusAreas: Array.isArray(payload.focusAreas)
+          ? payload.focusAreas.map((x) => String(x).trim()).filter(Boolean)
+          : course.focusAreas,
         onboardingFlow:
           payload.onboardingFlow && VALID_FLOWS.includes(payload.onboardingFlow)
             ? payload.onboardingFlow
@@ -753,8 +816,9 @@ export function createApiApp(): Express {
                 ...course.flowConfig,
                 ...payload.flowConfig,
                 stripePaymentLink:
-                  sanitizeExternalUrl(payload.flowConfig.stripePaymentLink) ??
-                  course.flowConfig.stripePaymentLink,
+                  payload.flowConfig.stripePaymentLink !== undefined
+                    ? sanitizeExternalUrl(payload.flowConfig.stripePaymentLink)
+                    : course.flowConfig.stripePaymentLink,
               }
             : course.flowConfig,
         translations: payload.translations?.en ? payload.translations : course.translations,
@@ -762,6 +826,61 @@ export function createApiApp(): Express {
       };
       await repo.upsertCourse(updated);
       res.json({ course: updated });
+    })
+  );
+
+  app.delete(
+    '/api/admin/courses/:id',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const ok = await repo.deleteCourse(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Course not found.' });
+        return;
+      }
+      res.json({ deleted: true });
+    })
+  );
+
+  app.post(
+    '/api/admin/packages',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const audience = typeof req.body?.audience === 'string' ? req.body.audience.trim() : '';
+      const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
+      const monthlyFeeUsd = Number(req.body?.monthlyFeeUsd);
+      const sessionsPerWeek = Number(req.body?.sessionsPerWeek) || 2;
+      const minutesPerSession = Number(req.body?.minutesPerSession) || 30;
+      const onboardingFlow = VALID_FLOWS.includes(req.body?.onboardingFlow)
+        ? (req.body.onboardingFlow as OnboardingFlowType)
+        : 'trial_then_subscribe';
+      const stripePaymentLink = sanitizeExternalUrl(req.body?.stripePaymentLink);
+
+      if (!name || !Number.isFinite(monthlyFeeUsd) || monthlyFeeUsd < 0 || monthlyFeeUsd > 5000) {
+        res.status(400).json({ error: 'Valid package name and monthly fee (0–5000) are required.' });
+        return;
+      }
+
+      const id = makeId('pkg');
+      const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan';
+      const pkg: TuitionPackage = {
+        id,
+        slug: `${slugBase}-${id.slice(-4)}`,
+        monthlyFeeUsd,
+        sessionsPerWeek: Math.min(7, Math.max(1, sessionsPerWeek)),
+        minutesPerSession: Math.min(180, Math.max(15, minutesPerSession)),
+        featured: Boolean(req.body?.featured),
+        onboardingFlow,
+        flowConfig: stripePaymentLink ? { stripePaymentLink } : {},
+        isPublished: req.body?.isPublished !== false,
+        translations: {
+          en: { name, audience, summary },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.upsertPackage(pkg);
+      res.status(201).json({ pkg });
     })
   );
 
@@ -790,6 +909,13 @@ export function createApiApp(): Express {
           payload.sessionsPerWeek <= 7
             ? payload.sessionsPerWeek
             : pkg.sessionsPerWeek,
+        minutesPerSession:
+          typeof payload.minutesPerSession === 'number' &&
+          payload.minutesPerSession >= 15 &&
+          payload.minutesPerSession <= 180
+            ? payload.minutesPerSession
+            : pkg.minutesPerSession,
+        featured: typeof payload.featured === 'boolean' ? payload.featured : pkg.featured,
         onboardingFlow:
           payload.onboardingFlow && VALID_FLOWS.includes(payload.onboardingFlow)
             ? payload.onboardingFlow
@@ -811,42 +937,155 @@ export function createApiApp(): Express {
     })
   );
 
+  app.delete(
+    '/api/admin/packages/:id',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const ok = await repo.deletePackage(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Package not found.' });
+        return;
+      }
+      res.json({ deleted: true });
+    })
+  );
+
   app.post(
     '/api/admin/teachers',
     requireAuth(['admin']),
     asyncHandler(async (req, res) => {
       const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-      const roleTitle = typeof req.body?.roleTitle === 'string' ? req.body.roleTitle.trim() : 'Quran & Islamic Instructor';
+      const roleTitle = typeof req.body?.roleTitle === 'string' ? req.body.roleTitle.trim() : '';
       const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim() : '';
       const isHafiz = Boolean(req.body?.isHafiz);
-      const languages = Array.isArray(req.body?.languages) ? req.body.languages : ['English'];
+      const avatarUrl = sanitizeExternalUrl(req.body?.avatarUrl);
+      const timezone = typeof req.body?.timezone === 'string' && req.body.timezone.trim() ? req.body.timezone.trim() : 'UTC';
+      const languages = Array.isArray(req.body?.languages)
+        ? (req.body.languages as unknown[]).map((x) => String(x).trim()).filter(Boolean)
+        : ['English'];
+      const specialties = Array.isArray(req.body?.specialties)
+        ? (req.body.specialties as unknown[]).map((x) => String(x).trim()).filter(Boolean)
+        : [];
 
       if (!name || !email || !email.includes('@')) {
         res.status(400).json({ error: 'Teacher name and valid email are required.' });
         return;
       }
-      const teacher = {
+      const teacher: Teacher = {
         id: makeId('tch'),
         name,
         email,
-        avatarUrl: '/images/instructor_portrait_hafiz.jpg',
+        avatarUrl,
         isHafiz,
-        languages,
-        timezone: 'Asia/Dhaka',
-        specialties: ['Quran Reading & Tajweed'],
+        languages: languages.length ? languages : ['English'],
+        timezone,
+        specialties,
         weeklyAvailability: [
           { dayOfWeek: 1, startHourUtc: 13, endHourUtc: 17 },
           { dayOfWeek: 3, startHourUtc: 13, endHourUtc: 17 },
           { dayOfWeek: 5, startHourUtc: 13, endHourUtc: 17 },
         ],
         translations: {
-          en: { roleTitle, bio: bio || 'Dedicated 1-on-1 Quran and Islamic Studies mentor.' },
+          en: { roleTitle: roleTitle || 'Instructor', bio },
         },
         updatedAt: new Date().toISOString(),
       };
       await repo.upsertTeacher(teacher);
       res.status(201).json({ teacher });
+    })
+  );
+
+  app.put(
+    '/api/admin/teachers/:id',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const snap = await repo.getSnapshot();
+      const existing = snap.teachers.find((t) => t.id === req.params.id);
+      if (!existing) {
+        res.status(404).json({ error: 'Teacher not found.' });
+        return;
+      }
+      const payload = req.body as Partial<Teacher> & { roleTitle?: string; bio?: string };
+      const updated: Teacher = {
+        ...existing,
+        name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : existing.name,
+        email: typeof payload.email === 'string' && payload.email.includes('@') ? payload.email.trim().toLowerCase() : existing.email,
+        avatarUrl: payload.avatarUrl !== undefined ? sanitizeExternalUrl(payload.avatarUrl) : existing.avatarUrl,
+        isHafiz: typeof payload.isHafiz === 'boolean' ? payload.isHafiz : existing.isHafiz,
+        timezone: typeof payload.timezone === 'string' && payload.timezone.trim() ? payload.timezone.trim() : existing.timezone,
+        languages: Array.isArray(payload.languages) ? payload.languages : existing.languages,
+        specialties: Array.isArray(payload.specialties) ? payload.specialties : existing.specialties,
+        translations: {
+          ...existing.translations,
+          en: {
+            roleTitle: typeof payload.roleTitle === 'string' ? payload.roleTitle.trim() : existing.translations.en.roleTitle,
+            bio: typeof payload.bio === 'string' ? payload.bio.trim() : existing.translations.en.bio,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.upsertTeacher(updated);
+      res.json({ teacher: updated });
+    })
+  );
+
+  app.delete(
+    '/api/admin/teachers/:id',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const ok = await repo.deleteTeacher(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Teacher not found.' });
+        return;
+      }
+      res.json({ deleted: true });
+    })
+  );
+
+  app.put(
+    '/api/admin/site-settings',
+    requireAuth(['admin']),
+    asyncHandler(async (req, res) => {
+      const body = (req.body || {}) as Partial<SiteSettings>;
+      const pillars = Array.isArray(body.heroPillars)
+        ? body.heroPillars
+            .filter((p) => p && typeof p.value === 'string' && typeof p.label === 'string')
+            .map((p) => ({ value: p.value.trim().slice(0, 60), label: p.label.trim().slice(0, 120) }))
+            .filter((p) => p.value || p.label)
+            .slice(0, 6)
+        : [];
+      const roadmapSteps = Array.isArray(body.roadmapSteps)
+        ? body.roadmapSteps
+            .filter((s) => s && typeof s.title === 'string')
+            .map((s, idx) => ({
+              id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : makeId('rm'),
+              numberLabel:
+                typeof s.numberLabel === 'string' && s.numberLabel.trim()
+                  ? s.numberLabel.trim().slice(0, 12)
+                  : `0${idx + 1}.`,
+              title: s.title.trim().slice(0, 120),
+              description: typeof s.description === 'string' ? s.description.trim().slice(0, 500) : '',
+            }))
+            .filter((s) => s.title)
+            .slice(0, 8)
+        : [];
+
+      const saved = await repo.saveSiteSettings({
+        brandName: typeof body.brandName === 'string' ? body.brandName.trim().slice(0, 80) : 'Tazdeed',
+        heroKicker: typeof body.heroKicker === 'string' ? body.heroKicker.trim().slice(0, 160) : '',
+        heroTitle: typeof body.heroTitle === 'string' ? body.heroTitle.trim().slice(0, 220) : '',
+        heroSubtitle: typeof body.heroSubtitle === 'string' ? body.heroSubtitle.trim().slice(0, 600) : '',
+        heroPillars: pillars,
+        visionTitle: typeof body.visionTitle === 'string' ? body.visionTitle.trim().slice(0, 200) : '',
+        visionSubtitle: typeof body.visionSubtitle === 'string' ? body.visionSubtitle.trim().slice(0, 500) : '',
+        roadmapSteps,
+        footerTagline: typeof body.footerTagline === 'string' ? body.footerTagline.trim().slice(0, 240) : '',
+        contactEmail: typeof body.contactEmail === 'string' ? body.contactEmail.trim().slice(0, 140) : '',
+        contactWhatsapp: typeof body.contactWhatsapp === 'string' ? body.contactWhatsapp.trim().slice(0, 40) : '',
+        updatedAt: new Date().toISOString(),
+      });
+      res.json({ siteSettings: saved });
     })
   );
 
@@ -1050,15 +1289,6 @@ export function createApiApp(): Express {
       };
       await repo.insertSyncLog(log);
       res.status(201).json({ log });
-    })
-  );
-
-  app.post(
-    '/api/admin/seed-catalog',
-    requireAuth(['admin']),
-    asyncHandler(async (_req, res) => {
-      const counts = await repo.seedStarterCatalog();
-      res.status(201).json({ seeded: true, ...counts });
     })
   );
 

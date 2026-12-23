@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { PortalShell } from './components/PortalShell';
 import { PublicAcademy } from './components/PublicAcademy';
+import { TazdeedLogo } from './components/TazdeedLogo';
 import { getLanguageMeta } from './i18n/languages';
 import { tazdeedApi } from './services/api';
 import {
@@ -63,7 +64,7 @@ export default function App() {
       setBootstrap(data);
       setBootError(null);
     } catch (err) {
-      setBootError(err instanceof Error ? err.message : 'Unable to load Tazdeed academy data.');
+      setBootError(err instanceof Error ? err.message : 'Unable to load Tazdeed data.');
     }
   }, []);
 
@@ -86,14 +87,16 @@ export default function App() {
 
   if (bootError) {
     return (
-      <div className="min-h-screen bg-[#FAF8F3] flex items-center justify-center p-6">
-        <div className="max-w-md bg-white border border-[#E5E1D6] rounded-lg p-6 text-center space-y-3">
-          <h1 className="font-display text-xl font-semibold text-[#15221D]">Tazdeed Academy</h1>
+      <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-[#E6E2D8] rounded-lg p-6 text-center space-y-4">
+          <div className="flex justify-center">
+            <TazdeedLogo size="md" />
+          </div>
           <p className="text-sm text-[#B91C1C]">{bootError}</p>
           <button
             type="button"
             onClick={() => void loadBootstrap()}
-            className="px-4 py-2 text-xs font-semibold text-white bg-[#0F4C3A] rounded-md cursor-pointer"
+            className="min-h-11 px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md transition-colors cursor-pointer"
           >
             Retry
           </button>
@@ -104,12 +107,12 @@ export default function App() {
 
   if (!bootstrap) {
     return (
-      <div className="min-h-screen bg-[#FAF8F3] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center p-6">
         <div className="w-full max-w-4xl space-y-6">
-          <div className="h-10 w-40 bg-[#F2EFE7] rounded animate-pulse" />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="h-64 bg-[#F2EFE7] rounded-lg animate-pulse" />
-            <div className="h-64 bg-[#F2EFE7] rounded-lg animate-pulse" />
+          <div className="h-10 w-40 bg-[#F3F1EC] rounded animate-pulse" />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="h-64 bg-[#F3F1EC] rounded-lg animate-pulse" />
+            <div className="h-64 bg-[#F3F1EC] rounded-lg animate-pulse" />
           </div>
         </div>
       </div>
@@ -143,6 +146,7 @@ export default function App() {
         courses={bootstrap.courses}
         packages={bootstrap.packages}
         teachers={bootstrap.teachers}
+        siteSettings={bootstrap.siteSettings}
         onStartOnboarding={({ course, pkg }) => {
           setWizardCourse(course);
           setWizardPkg(pkg);

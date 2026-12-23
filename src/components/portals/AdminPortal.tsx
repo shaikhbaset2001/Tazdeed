@@ -1,17 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Calendar,
+  ChevronDown,
   Database,
   ExternalLink,
   FolderArchive,
   Globe,
+  LayoutTemplate,
   Link2,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
+  Trash2,
   Unlink,
+  X,
 } from 'lucide-react';
 import { getUiText, LANGUAGES } from '../../i18n/languages';
 import { tazdeedApi } from '../../services/api';
@@ -28,6 +33,8 @@ import type {
   LanguageCode,
   OnboardingFlowType,
   PortalStatePayload,
+  SiteSettings,
+  Teacher,
   TuitionPackage,
 } from '../../types/tazdeed';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -46,6 +53,8 @@ interface AdminPortalProps {
   onRefresh: () => Promise<void>;
   onRefreshBootstrap: () => Promise<void>;
 }
+
+type AdminTab = 'overview' | 'cms' | 'site' | 'people' | 'sync' | 'setup';
 
 const FLOW_OPTIONS: Array<{ value: OnboardingFlowType; label: string }> = [
   { value: 'trial_then_subscribe', label: 'Free Trial Booking → Monthly Payment & Enrollment' },
@@ -68,7 +77,8 @@ export function AdminPortal({
   onRefreshBootstrap,
 }: AdminPortalProps) {
   const ui = getUiText(lang);
-  const [activeTab, setActiveTab] = useState<'overview' | 'cms' | 'people' | 'sync' | 'setup'>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +87,30 @@ export function AdminPortal({
   const [cmsKind, setCmsKind] = useState<'course' | 'package'>('course');
   const [selectedCourseId, setSelectedCourseId] = useState(bootstrap.courses[0]?.id || '');
   const [selectedPkgId, setSelectedPkgId] = useState(bootstrap.packages[0]?.id || '');
-  const [editLang, setEditLang] = useState<LanguageCode>('bn');
+  const [editLang, setEditLang] = useState<LanguageCode>('en');
+  const [showCreateCourse, setShowCreateCourse] = useState(false);
+  const [showCreatePkg, setShowCreatePkg] = useState(false);
+
+  // Create Course form
+  const [newCourseTitle, setNewCourseTitle] = useState('');
+  const [newCourseSubtitle, setNewCourseSubtitle] = useState('');
+  const [newCourseDesc, setNewCourseDesc] = useState('');
+  const [newCourseAge, setNewCourseAge] = useState('All Ages');
+  const [newCourseFlow, setNewCourseFlow] = useState<OnboardingFlowType>('trial_then_subscribe');
+  const [newCourseFocus, setNewCourseFocus] = useState('');
+  const [newCourseImageUrl, setNewCourseImageUrl] = useState('');
+  const [newCourseStripe, setNewCourseStripe] = useState('');
+
+  // Create Package form
+  const [newPkgName, setNewPkgName] = useState('');
+  const [newPkgAudience, setNewPkgAudience] = useState('');
+  const [newPkgSummary, setNewPkgSummary] = useState('');
+  const [newPkgFee, setNewPkgFee] = useState('80');
+  const [newPkgSessions, setNewPkgSessions] = useState('3');
+  const [newPkgMinutes, setNewPkgMinutes] = useState('30');
+  const [newPkgFlow, setNewPkgFlow] = useState<OnboardingFlowType>('trial_then_subscribe');
+  const [newPkgStripe, setNewPkgStripe] = useState('');
+  const [newPkgFeatured, setNewPkgFeatured] = useState(false);
 
   const activeCourse =
     bootstrap.courses.find((c) => c.id === selectedCourseId) || bootstrap.courses[0];
@@ -90,13 +123,30 @@ export function AdminPortal({
   const currentCourse = courseDraft?.id === activeCourse?.id ? courseDraft : activeCourse;
   const currentPkg = pkgDraft?.id === activePkg?.id ? pkgDraft : activePkg;
 
+  // Site Settings & Roadmap Editor state
+  const [siteDraft, setSiteDraft] = useState<SiteSettings>(bootstrap.siteSettings);
+  useEffect(() => {
+    setSiteDraft(bootstrap.siteSettings);
+  }, [bootstrap.siteSettings]);
+
   // People & Family Linking state
   const [linkGuardianId, setLinkGuardianId] = useState(state.guardians[0]?.id || '');
   const [linkStudentId, setLinkStudentId] = useState(state.students[0]?.id || '');
+  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
   const [newTeacherName, setNewTeacherName] = useState('');
   const [newTeacherEmail, setNewTeacherEmail] = useState('');
-  const [newTeacherRole, setNewTeacherRole] = useState('Quran & Tajweed Instructor');
+  const [newTeacherRole, setNewTeacherRole] = useState('Quran & Tajweed Mentor');
+  const [newTeacherBio, setNewTeacherBio] = useState('');
+  const [newTeacherLanguages, setNewTeacherLanguages] = useState('English, Bengali');
+  const [newTeacherSpecialties, setNewTeacherSpecialties] = useState('Tajweed, Hifz');
+  const [newTeacherTimezone, setNewTeacherTimezone] = useState('UTC');
+  const [newTeacherAvatarUrl, setNewTeacherAvatarUrl] = useState('');
   const [newTeacherHafiz, setNewTeacherHafiz] = useState(true);
+
+  useEffect(() => {
+    if (!linkGuardianId && state.guardians[0]) setLinkGuardianId(state.guardians[0].id);
+    if (!linkStudentId && state.students[0]) setLinkStudentId(state.students[0].id);
+  }, [state.guardians, state.students, linkGuardianId, linkStudentId]);
 
   // Dual-DB Google Sheets / Drive / Calendar Sync state
   const [spreadsheetId, setSpreadsheetId] = useState(bootstrap.defaultSpreadsheetId || '');
@@ -107,7 +157,11 @@ export function AdminPortal({
     return d.toISOString().slice(0, 16);
   });
 
-  // Confirmation modal state (mandatory before any Google Workspace mutation or unlink)
+  useEffect(() => {
+    if (!calStudentId && state.students[0]) setCalStudentId(state.students[0].id);
+  }, [state.students, calStudentId]);
+
+  // Confirmation modal state
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     title: string;
@@ -123,6 +177,45 @@ export function AdminPortal({
     setError(null);
   };
 
+  // ── Course CRUD ────────────────────────────────────────────────────────────
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourseTitle.trim()) return;
+    clearAlerts();
+    setBusy(true);
+    try {
+      const created = await tazdeedApi.createCourse(token, {
+        title: newCourseTitle.trim(),
+        subtitle: newCourseSubtitle.trim(),
+        description: newCourseDesc.trim(),
+        ageGroup: newCourseAge.trim() || 'All Ages',
+        onboardingFlow: newCourseFlow,
+        focusAreas: newCourseFocus
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        imageUrl: newCourseImageUrl.trim() || undefined,
+        stripePaymentLink: newCourseStripe.trim() || undefined,
+        isPublished: true,
+      });
+      await onRefreshBootstrap();
+      setSelectedCourseId(created.course.id);
+      setCourseDraft(null);
+      setNewCourseTitle('');
+      setNewCourseSubtitle('');
+      setNewCourseDesc('');
+      setNewCourseFocus('');
+      setNewCourseImageUrl('');
+      setNewCourseStripe('');
+      setShowCreateCourse(false);
+      setNotice('New course created and published to the public website.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create course.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCourse = async () => {
     if (!currentCourse) return;
     clearAlerts();
@@ -131,6 +224,8 @@ export function AdminPortal({
       await tazdeedApi.updateCourse(token, currentCourse.id, {
         onboardingFlow: currentCourse.onboardingFlow,
         isPublished: currentCourse.isPublished,
+        imageUrl: currentCourse.imageUrl || undefined,
+        focusAreas: currentCourse.focusAreas,
         flowConfig: currentCourse.flowConfig,
         translations: currentCourse.translations,
       });
@@ -144,6 +239,58 @@ export function AdminPortal({
     }
   };
 
+  const requestDeleteCourse = (course: Course) => {
+    setConfirmState({
+      open: true,
+      title: `Delete "${course.translations.en.title}"?`,
+      description: 'This permanently removes this course track from the public website and database.',
+      confirmLabel: 'Delete Course',
+      destructive: true,
+      action: async () => {
+        await tazdeedApi.deleteCourse(token, course.id);
+        await onRefreshBootstrap();
+        setCourseDraft(null);
+        setNotice('Course deleted.');
+      },
+    });
+  };
+
+  // ── Package CRUD ───────────────────────────────────────────────────────────
+  const handleCreatePackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPkgName.trim()) return;
+    clearAlerts();
+    setBusy(true);
+    try {
+      const created = await tazdeedApi.createPackage(token, {
+        name: newPkgName.trim(),
+        audience: newPkgAudience.trim() || '1-on-1 Learners',
+        summary: newPkgSummary.trim(),
+        monthlyFeeUsd: Number(newPkgFee) || 0,
+        sessionsPerWeek: Number(newPkgSessions) || 2,
+        minutesPerSession: Number(newPkgMinutes) || 30,
+        onboardingFlow: newPkgFlow,
+        stripePaymentLink: newPkgStripe.trim() || undefined,
+        featured: newPkgFeatured,
+        isPublished: true,
+      });
+      await onRefreshBootstrap();
+      setSelectedPkgId(created.pkg.id);
+      setPkgDraft(null);
+      setNewPkgName('');
+      setNewPkgAudience('');
+      setNewPkgSummary('');
+      setNewPkgStripe('');
+      setNewPkgFeatured(false);
+      setShowCreatePkg(false);
+      setNotice('New tuition package created and published.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create package.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSavePackage = async () => {
     if (!currentPkg) return;
     clearAlerts();
@@ -152,6 +299,8 @@ export function AdminPortal({
       await tazdeedApi.updatePackage(token, currentPkg.id, {
         monthlyFeeUsd: currentPkg.monthlyFeeUsd,
         sessionsPerWeek: currentPkg.sessionsPerWeek,
+        minutesPerSession: currentPkg.minutesPerSession,
+        featured: currentPkg.featured,
         onboardingFlow: currentPkg.onboardingFlow,
         isPublished: currentPkg.isPublished,
         flowConfig: currentPkg.flowConfig,
@@ -167,6 +316,39 @@ export function AdminPortal({
     }
   };
 
+  const requestDeletePackage = (pkg: TuitionPackage) => {
+    setConfirmState({
+      open: true,
+      title: `Delete "${pkg.translations.en.name}"?`,
+      description: 'This permanently removes this tuition package from the public site.',
+      confirmLabel: 'Delete Package',
+      destructive: true,
+      action: async () => {
+        await tazdeedApi.deletePackage(token, pkg.id);
+        await onRefreshBootstrap();
+        setPkgDraft(null);
+        setNotice('Tuition package deleted.');
+      },
+    });
+  };
+
+  // ── Site Settings Save ─────────────────────────────────────────────────────
+  const handleSaveSiteSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearAlerts();
+    setBusy(true);
+    try {
+      await tazdeedApi.updateSiteSettings(token, siteDraft);
+      await onRefreshBootstrap();
+      setNotice('Homepage settings, pillars, roadmap, and contact details published.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save site settings.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ── Intake & Teacher CRUD ──────────────────────────────────────────────────
   const handleEnrollRequest = async (reqId: string) => {
     clearAlerts();
     setBusy(true);
@@ -181,29 +363,103 @@ export function AdminPortal({
     }
   };
 
-  const handleAddTeacher = async (e: React.FormEvent) => {
+  const resetTeacherForm = () => {
+    setEditingTeacherId(null);
+    setNewTeacherName('');
+    setNewTeacherEmail('');
+    setNewTeacherRole('Quran & Tajweed Mentor');
+    setNewTeacherBio('');
+    setNewTeacherLanguages('English, Bengali');
+    setNewTeacherSpecialties('Tajweed, Hifz');
+    setNewTeacherTimezone('UTC');
+    setNewTeacherAvatarUrl('');
+    setNewTeacherHafiz(true);
+  };
+
+  const startEditTeacher = (t: Teacher) => {
+    setEditingTeacherId(t.id);
+    setNewTeacherName(t.name);
+    setNewTeacherEmail(t.email);
+    setNewTeacherRole(t.translations.en.roleTitle || '');
+    setNewTeacherBio(t.translations.en.bio || '');
+    setNewTeacherLanguages(t.languages.join(', '));
+    setNewTeacherSpecialties(t.specialties.join(', '));
+    setNewTeacherTimezone(t.timezone || 'UTC');
+    setNewTeacherAvatarUrl(t.avatarUrl || '');
+    setNewTeacherHafiz(t.isHafiz);
+  };
+
+  const handleSaveTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTeacherName.trim() || !newTeacherEmail.trim()) return;
     clearAlerts();
     setBusy(true);
+    const languages = newTeacherLanguages
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const specialties = newTeacherSpecialties
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     try {
-      await tazdeedApi.createTeacher(token, {
-        name: newTeacherName.trim(),
-        email: newTeacherEmail.trim(),
-        roleTitle: newTeacherRole.trim(),
-        bio: 'Dedicated 1-on-1 Quran and Islamic Studies mentor at Tazdeed Academy.',
-        isHafiz: newTeacherHafiz,
-        languages: ['English', 'Bengali'],
-      });
+      if (editingTeacherId) {
+        const existing = bootstrap.teachers.find((t) => t.id === editingTeacherId);
+        await tazdeedApi.updateTeacher(token, editingTeacherId, {
+          name: newTeacherName.trim(),
+          email: newTeacherEmail.trim(),
+          timezone: newTeacherTimezone.trim() || 'UTC',
+          avatarUrl: newTeacherAvatarUrl.trim() || undefined,
+          isHafiz: newTeacherHafiz,
+          languages,
+          specialties,
+          translations: {
+            ...(existing?.translations || { en: { roleTitle: '', bio: '' } }),
+            en: {
+              roleTitle: newTeacherRole.trim(),
+              bio: newTeacherBio.trim(),
+            },
+          },
+        });
+        setNotice('Instructor profile updated.');
+      } else {
+        await tazdeedApi.createTeacher(token, {
+          name: newTeacherName.trim(),
+          email: newTeacherEmail.trim(),
+          roleTitle: newTeacherRole.trim(),
+          bio: newTeacherBio.trim() || 'Dedicated 1-on-1 Quran and Islamic Studies mentor.',
+          isHafiz: newTeacherHafiz,
+          languages,
+          specialties,
+          timezone: newTeacherTimezone.trim() || 'UTC',
+          avatarUrl: newTeacherAvatarUrl.trim() || undefined,
+        });
+        setNotice('New instructor onboarded and published to academy directory.');
+      }
       await onRefreshBootstrap();
-      setNewTeacherName('');
-      setNewTeacherEmail('');
-      setNotice('New teacher onboarded and published to academy directory.');
+      resetTeacherForm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to add teacher.');
+      setError(err instanceof Error ? err.message : 'Unable to save instructor.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const requestDeleteTeacher = (t: Teacher) => {
+    setConfirmState({
+      open: true,
+      title: `Remove "${t.name}"?`,
+      description: 'This removes the instructor from the directory and public website.',
+      confirmLabel: 'Remove Instructor',
+      destructive: true,
+      action: async () => {
+        await tazdeedApi.deleteTeacher(token, t.id);
+        await onRefreshBootstrap();
+        if (editingTeacherId === t.id) resetTeacherForm();
+        setNotice('Instructor removed.');
+      },
+    });
   };
 
   const handleLinkFamily = async (e: React.FormEvent) => {
@@ -342,7 +598,7 @@ export function AdminPortal({
         const snapshot = await tazdeedApi.getSyncSnapshot(token);
         const file = await backupReportsToGoogleDrive(googleToken, {
           exportedAt: new Date().toISOString(),
-          academy: 'Tazdeed.com',
+          academy: 'Tazdeed',
           reports: snapshot.reports,
         });
         await tazdeedApi.recordSyncLog(token, {
@@ -397,23 +653,6 @@ export function AdminPortal({
     });
   };
 
-  const requestSeedStarterCatalog = () => {
-    setConfirmState({
-      open: true,
-      title: 'প্রাথমিক ক্যাটালগ Supabase-এ যোগ করবেন?',
-      description:
-        'এটি আপনার খালি Supabase ডেটাবেজে Tazdeed-এর ৫টি প্রাথমিক কোর্স ট্র্যাক, ৪টি মাসিক টিউশন প্যাকেজ এবং ২ জন প্রতিষ্ঠাতা শিক্ষকের প্রোফাইল যোগ করবে (কোনো ডেমো শিক্ষার্থী বা পেমেন্ট যোগ হবে না)।',
-      confirmLabel: 'প্রাথমিক ক্যাটালগ যোগ করুন',
-      action: async () => {
-        const res = await tazdeedApi.seedStarterCatalog(token);
-        await Promise.all([onRefresh(), onRefreshBootstrap()]);
-        setNotice(
-          `প্রাথমিক ক্যাটালগ সংরক্ষিত হয়েছে (${res.courses} কোর্স · ${res.packages} প্যাকেজ · ${res.teachers} শিক্ষক)।`
-        );
-      },
-    });
-  };
-
   const activeMonthlyRevenue = state.students.reduce((sum, s) => sum + s.monthlyFeeUsd, 0);
   const pendingRequests = state.onboardingRequests.filter((r) => r.status !== 'enrolled');
 
@@ -447,55 +686,110 @@ export function AdminPortal({
     });
   };
 
+  const adminTabs: Array<{ id: AdminTab; label: string }> = [
+    { id: 'overview', label: `Intake & Tuition (${pendingRequests.length})` },
+    { id: 'cms', label: `Courses & Packages (${bootstrap.courses.length}/${bootstrap.packages.length})` },
+    { id: 'site', label: 'Site Settings & Roadmap' },
+    { id: 'people', label: `Teachers (${bootstrap.teachers.length}) & Families` },
+    { id: 'sync', label: 'Dual-DB Sync & Calendar' },
+    { id: 'setup', label: 'One-Click Setup & ব্র্যান্ড কিট' },
+  ];
+
+  const activeTabLabel = adminTabs.find((t) => t.id === activeTab)?.label || 'Admin';
+
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-5">
-          <p className="text-xs text-[#52635C]">Active Students</p>
-          <p className="font-mono text-2xl font-semibold text-[#15221D] mt-1 tabular-nums">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-4 sm:p-5">
+          <p className="text-xs text-[#5C4033]">Active Students</p>
+          <p className="font-mono text-2xl font-semibold text-[#1E1B4B] mt-1 tabular-nums">
             {state.students.length}
           </p>
         </div>
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-5">
-          <p className="text-xs text-[#52635C]">Pending Intake Requests</p>
-          <p className="font-mono text-2xl font-semibold text-[#B08D57] mt-1 tabular-nums">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-4 sm:p-5">
+          <p className="text-xs text-[#5C4033]">Pending Intake</p>
+          <p className="font-mono text-2xl font-semibold text-[#D97706] mt-1 tabular-nums">
             {pendingRequests.length}
           </p>
         </div>
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-5">
-          <p className="text-xs text-[#52635C]">Monthly Recurring Tuition</p>
-          <p className="font-mono text-2xl font-semibold text-[#0F4C3A] mt-1 tabular-nums">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-4 sm:p-5">
+          <p className="text-xs text-[#5C4033]">Monthly Tuition</p>
+          <p className="font-mono text-2xl font-semibold text-[#1E1B4B] mt-1 tabular-nums">
             ${activeMonthlyRevenue}
           </p>
         </div>
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-5">
-          <p className="text-xs text-[#52635C]">Primary Data Store</p>
-          <p className="text-sm font-semibold text-[#15221D] mt-2">
-            {bootstrap.dataSource === 'supabase' ? 'Supabase Connected' : 'Local Preview Store'}
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-4 sm:p-5">
+          <p className="text-xs text-[#5C4033]">Primary Store</p>
+          <p className="text-sm font-semibold text-[#1E1B4B] mt-2">
+            {bootstrap.dataSource === 'supabase' ? 'Supabase Live' : 'Local Store'}
           </p>
         </div>
       </div>
 
-      {/* Admin Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EFE7] rounded-lg w-fit">
-        {(
-          [
-            { id: 'overview', label: `Intake & Tuition (${pendingRequests.length})` },
-            { id: 'cms', label: 'Course/Package Flows & 21-Lang CMS' },
-            { id: 'people', label: 'Teachers & Family Linking' },
-            { id: 'sync', label: 'Dual-DB Two-Way Sync & Calendar' },
-            { id: 'setup', label: 'One-Click Setup & বাংলা গাইড' },
-          ] as const
-        ).map((tab) => (
+      {/* Responsive Admin Section Navigation: Mobile Selector Drawer + Desktop Bar */}
+      <div className="md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          className="w-full min-h-11 px-4 py-2.5 bg-white border border-[#E6E2D8] rounded-lg flex items-center justify-between text-xs font-semibold text-[#1E1B4B] cursor-pointer"
+        >
+          <span>Section: {activeTabLabel}</span>
+          <ChevronDown className="w-4 h-4 text-[#F59E0B]" />
+        </button>
+
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Admin sections">
+            <button
+              type="button"
+              aria-label="Close section menu"
+              onClick={() => setMobileNavOpen(false)}
+              className="fixed inset-0 bg-[#1E1B4B]/45 cursor-pointer"
+            />
+            <div className="fixed inset-x-0 bottom-0 bg-white border-t border-[#E6E2D8] rounded-t-xl p-4 space-y-2 shadow-2xl">
+              <div className="flex items-center justify-between pb-2 border-b border-[#F3F1EC]">
+                <p className="text-xs font-bold text-[#1E1B4B]">Admin Sections</p>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="Close"
+                  className="inline-flex items-center justify-center w-9 h-9 text-[#475569]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {adminTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`w-full min-h-11 px-3.5 py-2.5 text-start text-xs rounded-md transition-colors cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-[#1E1B4B] text-[#FAF9F6] font-semibold'
+                      : 'text-[#1E293B] hover:bg-[#FAF9F6]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="hidden md:flex flex-wrap items-center gap-1 p-1 bg-[#F3F1EC] rounded-lg w-fit">
+        {adminTabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-10 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-white text-[#0F4C3A] shadow-xs'
-                : 'text-[#52635C] hover:text-[#15221D]'
+                ? 'bg-white text-[#1E1B4B] font-semibold shadow-xs'
+                : 'text-[#475569] hover:text-[#1E1B4B]'
             }`}
           >
             {tab.label}
@@ -504,192 +798,541 @@ export function AdminPortal({
       </div>
 
       {notice && (
-        <div className="px-4 py-2.5 text-xs font-medium text-[#0F4C3A] bg-white border border-[#0F4C3A]/30 rounded-md">
+        <div className="px-4 py-3 text-xs font-medium text-[#1E1B4B] bg-white border border-[#1E1B4B]/25 rounded-md">
           {notice}
         </div>
       )}
       {error && (
-        <div className="px-4 py-2.5 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
+        <div className="px-4 py-3 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md">
           {error}
         </div>
       )}
 
       {/* TAB 1: Overview & Onboarding Pipeline */}
       {activeTab === 'overview' && (
-        <div className="bg-white border border-[#E5E1D6] rounded-lg overflow-hidden">
-          <div className="p-6 border-b border-[#E5E1D6]">
-            <h3 className="font-display text-lg font-semibold text-[#15221D]">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg overflow-hidden">
+          <div className="p-5 sm:p-6 border-b border-[#E6E2D8]">
+            <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
               Onboarding Pipeline (Trials · Assessments · Consultations · Scholarships)
             </h3>
-            <p className="text-xs text-[#52635C]">
+            <p className="text-xs text-[#475569]">
               Every public submission from any of the 5 configurable flows lands here
             </p>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead className="bg-[#FAF8F3] border-b border-[#E5E1D6] text-[#52635C]">
-                <tr>
-                  <th className="px-6 py-3 text-start font-medium">Applicant</th>
-                  <th className="px-4 py-3 text-start font-medium">Configured Flow</th>
-                  <th className="px-4 py-3 text-start font-medium">Contact &amp; Timezone</th>
-                  <th className="px-4 py-3 text-start font-medium">Status</th>
-                  <th className="px-6 py-3 text-end font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F2EFE7]">
+
+          {state.onboardingRequests.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#475569]">
+              No trial or consultation requests submitted yet. Submissions from the public website will appear here automatically.
+            </div>
+          ) : (
+            <>
+              {/* Mobile Stacked Cards */}
+              <div className="md:hidden divide-y divide-[#F3F1EC]">
                 {state.onboardingRequests.map((req) => (
-                  <tr key={req.id} className="hover:bg-[#FAF8F3]/60">
-                    <td className="px-6 py-3.5">
-                      <p className="font-semibold text-[#15221D]">
-                        {req.studentName} (Age {req.studentAge})
-                      </p>
-                      <p className="text-[#52635C] capitalize">
-                        {req.applicantRole}
-                        {req.guardianName ? ` · ${req.guardianName}` : ''}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-[#15221D]">{ui.flowLabels[req.flowType]}</td>
-                    <td className="px-4 py-3.5 text-[#52635C]">
-                      <p>{req.email}</p>
-                      <p className="font-mono">
-                        {req.whatsapp} · {req.timezone}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 capitalize font-semibold">
+                  <div key={req.id} className="p-4 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-[#1E1B4B]">
+                          {req.studentName} (Age {req.studentAge})
+                        </p>
+                        <p className="text-[#475569] capitalize">
+                          {req.applicantRole}
+                          {req.guardianName ? ` · ${req.guardianName}` : ''}
+                        </p>
+                      </div>
                       <span
-                        className={
-                          req.status === 'enrolled' ? 'text-[#15803D]' : 'text-[#B45309]'
-                        }
+                        className={`capitalize font-semibold ${
+                          req.status === 'enrolled' ? 'text-[#15803D]' : 'text-[#D97706]'
+                        }`}
                       >
                         {req.status.replace('_', ' ')}
                       </span>
-                    </td>
-                    <td className="px-6 py-3.5 text-end">
-                      {req.status !== 'enrolled' ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleEnrollRequest(req.id)}
-                          className="px-3.5 py-1.5 font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded cursor-pointer whitespace-nowrap disabled:opacity-50"
-                        >
-                          Approve &amp; Enroll
-                        </button>
-                      ) : (
-                        <span className="text-[#52635C]">Enrolled</span>
-                      )}
-                    </td>
-                  </tr>
+                    </div>
+                    <p className="text-[#5C4033] font-medium">{ui.flowLabels[req.flowType]}</p>
+                    <p className="text-[#475569] font-mono text-[11px]">
+                      {req.email} · {req.whatsapp} · {req.timezone}
+                    </p>
+                    {req.status !== 'enrolled' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleEnrollRequest(req.id)}
+                        className="w-full min-h-11 px-3.5 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                      >
+                        Approve &amp; Enroll
+                      </button>
+                    )}
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-start text-xs">
+                  <thead className="bg-[#FAF9F6] border-b border-[#E6E2D8] text-[#5C4033]">
+                    <tr>
+                      <th className="px-6 py-3 text-start font-medium">Applicant</th>
+                      <th className="px-4 py-3 text-start font-medium">Configured Flow</th>
+                      <th className="px-4 py-3 text-start font-medium">Contact &amp; Timezone</th>
+                      <th className="px-4 py-3 text-start font-medium">Status</th>
+                      <th className="px-6 py-3 text-end font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F3F1EC]">
+                    {state.onboardingRequests.map((req) => (
+                      <tr key={req.id} className="hover:bg-[#FAF9F6]/60">
+                        <td className="px-6 py-3.5">
+                          <p className="font-semibold text-[#1E1B4B]">
+                            {req.studentName} (Age {req.studentAge})
+                          </p>
+                          <p className="text-[#475569] capitalize">
+                            {req.applicantRole}
+                            {req.guardianName ? ` · ${req.guardianName}` : ''}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-[#1E293B]">{ui.flowLabels[req.flowType]}</td>
+                        <td className="px-4 py-3.5 text-[#475569]">
+                          <p>{req.email}</p>
+                          <p className="font-mono">
+                            {req.whatsapp} · {req.timezone}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 capitalize font-semibold">
+                          <span
+                            className={
+                              req.status === 'enrolled' ? 'text-[#15803D]' : 'text-[#D97706]'
+                            }
+                          >
+                            {req.status.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td className="px-6 py-3.5 text-end">
+                          {req.status !== 'enrolled' ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleEnrollRequest(req.id)}
+                              className="px-3.5 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded cursor-pointer whitespace-nowrap disabled:opacity-50"
+                            >
+                              Approve &amp; Enroll
+                            </button>
+                          ) : (
+                            <span className="text-[#475569]">Enrolled</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* TAB 2: Course & Package Studio (5 Onboarding Flows + 21-Language CMS) */}
+      {/* TAB 2: Course & Package Full CRUD + 21-Language CMS */}
       {activeTab === 'cms' && (
-        <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F2EFE7] pb-4">
+        <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F3F1EC] pb-4">
             <div>
-              <h3 className="font-display text-lg font-semibold text-[#15221D]">
-                Per-Course &amp; Per-Package Flow Studio + 21-Language CMS
+              <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
+                Courses &amp; Tuition Packages Studio (Create · Edit · 21-Lang CMS · Delete)
               </h3>
-              <p className="text-xs text-[#52635C]">
-                Choose the onboarding flow for each course or package and publish translations in any of 21 languages (untranslated languages fall back to English automatically).
+              <p className="text-xs text-[#475569]">
+                Build your entire academy catalog from scratch, attach optional image URLs, configure onboarding flows, and translate into 21 languages.
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-[#F2EFE7] rounded-md">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 bg-[#F3F1EC] rounded-md">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmsKind('course');
+                    setShowCreatePkg(false);
+                  }}
+                  className={`min-h-9 px-3 py-1 text-xs font-medium rounded cursor-pointer ${
+                    cmsKind === 'course' ? 'bg-white text-[#1E1B4B] font-semibold' : 'text-[#475569]'
+                  }`}
+                >
+                  Courses ({bootstrap.courses.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmsKind('package');
+                    setShowCreateCourse(false);
+                  }}
+                  className={`min-h-9 px-3 py-1 text-xs font-medium rounded cursor-pointer ${
+                    cmsKind === 'package' ? 'bg-white text-[#1E1B4B] font-semibold' : 'text-[#475569]'
+                  }`}
+                >
+                  Packages ({bootstrap.packages.length})
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setCmsKind('course')}
-                className={`px-3 py-1 text-xs font-medium rounded cursor-pointer ${
-                  cmsKind === 'course' ? 'bg-white text-[#0F4C3A]' : 'text-[#52635C]'
-                }`}
+                onClick={() => {
+                  if (cmsKind === 'course') {
+                    setShowCreateCourse((v) => !v);
+                  } else {
+                    setShowCreatePkg((v) => !v);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 min-h-10 px-3.5 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer"
               >
-                Courses ({bootstrap.courses.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setCmsKind('package')}
-                className={`px-3 py-1 text-xs font-medium rounded cursor-pointer ${
-                  cmsKind === 'package' ? 'bg-white text-[#0F4C3A]' : 'text-[#52635C]'
-                }`}
-              >
-                Tuition Packages ({bootstrap.packages.length})
+                <Plus className="w-3.5 h-3.5 text-[#F59E0B]" />
+                <span>{cmsKind === 'course' ? 'New Course' : 'New Package'}</span>
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Selector column */}
-            <div className="lg:col-span-4 space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#52635C]">
-                  Select {cmsKind === 'course' ? 'Course Track' : 'Monthly Package'}
+          {/* Create Course Inline Form */}
+          {cmsKind === 'course' && showCreateCourse && (
+            <form
+              onSubmit={handleCreateCourse}
+              className="p-4 sm:p-5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-lg space-y-4 text-xs"
+            >
+              <p className="font-semibold text-[#1E1B4B]">Create New Curriculum Track (English Base)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Course Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCourseTitle}
+                    onChange={(e) => setNewCourseTitle(e.target.value)}
+                    placeholder="e.g., 1-on-1 Quran & Tajweed Mastery"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Subtitle</label>
+                  <input
+                    type="text"
+                    value={newCourseSubtitle}
+                    onChange={(e) => setNewCourseSubtitle(e.target.value)}
+                    placeholder="Short subtitle"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[#5C4033] mb-1">Description</label>
+                  <textarea
+                    rows={2}
+                    value={newCourseDesc}
+                    onChange={(e) => setNewCourseDesc(e.target.value)}
+                    placeholder="Describe curriculum outcomes and teaching method..."
+                    className="w-full px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Age Group</label>
+                  <input
+                    type="text"
+                    value={newCourseAge}
+                    onChange={(e) => setNewCourseAge(e.target.value)}
+                    placeholder="e.g., Ages 5–16 & Adults"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Onboarding Flow</label>
+                  <select
+                    value={newCourseFlow}
+                    onChange={(e) => setNewCourseFlow(e.target.value as OnboardingFlowType)}
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  >
+                    {FLOW_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Focus Areas (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={newCourseFocus}
+                    onChange={(e) => setNewCourseFocus(e.target.value)}
+                    placeholder="Makharij, Tajweed Rules, Fluency"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Cover Image URL (optional https://)</label>
+                  <input
+                    type="url"
+                    value={newCourseImageUrl}
+                    onChange={(e) => setNewCourseImageUrl(e.target.value)}
+                    placeholder="Leave blank for clean Brand Kit typographic card"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[#5C4033] mb-1">Stripe Payment Link (optional)</label>
+                  <input
+                    type="url"
+                    value={newCourseStripe}
+                    onChange={(e) => setNewCourseStripe(e.target.value)}
+                    placeholder="https://buy.stripe.com/..."
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateCourse(false)}
+                  className="min-h-10 px-4 py-2 text-[#475569] border border-[#E6E2D8] bg-white rounded-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-10 px-4 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                >
+                  Create &amp; Publish Course
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Create Package Inline Form */}
+          {cmsKind === 'package' && showCreatePkg && (
+            <form
+              onSubmit={handleCreatePackage}
+              className="p-4 sm:p-5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-lg space-y-4 text-xs"
+            >
+              <p className="font-semibold text-[#1E1B4B]">Create New Tuition Package</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Package Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newPkgName}
+                    onChange={(e) => setNewPkgName(e.target.value)}
+                    placeholder="e.g., Standard 1-on-1 Plan"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Target Audience</label>
+                  <input
+                    type="text"
+                    value={newPkgAudience}
+                    onChange={(e) => setNewPkgAudience(e.target.value)}
+                    placeholder="e.g., Consistent Weekly Learners"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Monthly Fee ($ USD)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5000}
+                    required
+                    value={newPkgFee}
+                    onChange={(e) => setNewPkgFee(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Sessions / Week</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={7}
+                    value={newPkgSessions}
+                    onChange={(e) => setNewPkgSessions(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Minutes / Session</label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={180}
+                    value={newPkgMinutes}
+                    onChange={(e) => setNewPkgMinutes(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Onboarding Flow</label>
+                  <select
+                    value={newPkgFlow}
+                    onChange={(e) => setNewPkgFlow(e.target.value as OnboardingFlowType)}
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  >
+                    {FLOW_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[#5C4033] mb-1">Summary</label>
+                  <input
+                    type="text"
+                    value={newPkgSummary}
+                    onChange={(e) => setNewPkgSummary(e.target.value)}
+                    placeholder="What is included in this monthly plan..."
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Stripe Payment Link</label>
+                  <input
+                    type="url"
+                    value={newPkgStripe}
+                    onChange={(e) => setNewPkgStripe(e.target.value)}
+                    placeholder="https://buy.stripe.com/..."
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newPkgFeatured}
+                    onChange={(e) => setNewPkgFeatured(e.target.checked)}
+                    className="accent-[#1E1B4B]"
+                  />
+                  <span className="font-medium text-[#1E1B4B]">Highlight as Featured Plan</span>
                 </label>
-                <div className="space-y-1.5">
-                  {cmsKind === 'course'
-                    ? bootstrap.courses.map((c) => {
-                        const translatedCount = Object.keys(c.translations).length;
-                        const selected = c.id === currentCourse?.id;
-                        return (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePkg(false)}
+                    className="min-h-10 px-4 py-2 text-[#475569] border border-[#E6E2D8] bg-white rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="min-h-10 px-4 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                  >
+                    Create &amp; Publish Package
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Selector Column */}
+            <div className="lg:col-span-4 space-y-2">
+              <p className="text-xs font-medium text-[#5C4033]">
+                {cmsKind === 'course' ? 'Saved Courses' : 'Saved Tuition Packages'}
+              </p>
+
+              {cmsKind === 'course' && bootstrap.courses.length === 0 && (
+                <p className="p-4 text-xs text-[#475569] bg-[#FAF9F6] border border-[#E6E2D8] rounded-md">
+                  No courses created yet. Click “New Course” above to publish your first track.
+                </p>
+              )}
+
+              {cmsKind === 'package' && bootstrap.packages.length === 0 && (
+                <p className="p-4 text-xs text-[#475569] bg-[#FAF9F6] border border-[#E6E2D8] rounded-md">
+                  No packages created yet. Click “New Package” above to publish your first tuition plan.
+                </p>
+              )}
+
+              <div className="space-y-2">
+                {cmsKind === 'course'
+                  ? bootstrap.courses.map((c) => {
+                      const translatedCount = Object.keys(c.translations).length;
+                      const selected = c.id === currentCourse?.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`p-3 rounded-md border text-xs transition-colors flex items-start justify-between gap-2 ${
+                            selected
+                              ? 'bg-[#FAF9F6] border-[#1E1B4B]'
+                              : 'bg-white border-[#E6E2D8] hover:border-[#1E1B4B]'
+                          }`}
+                        >
                           <button
-                            key={c.id}
                             type="button"
                             onClick={() => {
                               setSelectedCourseId(c.id);
                               setCourseDraft(null);
                             }}
-                            className={`w-full text-start p-3 rounded-md border text-xs transition-colors cursor-pointer ${
-                              selected
-                                ? 'bg-[#FAF8F3] border-[#0F4C3A] text-[#15221D]'
-                                : 'bg-white border-[#E5E1D6] text-[#52635C] hover:border-[#0F4C3A]'
-                            }`}
+                            className="flex-1 text-start cursor-pointer"
                           >
-                            <p className="font-semibold text-[#15221D]">{c.translations.en.title}</p>
-                            <p className="mt-0.5 text-[11px]">
-                              {ui.flowLabels[c.onboardingFlow]} · {translatedCount}/21 languages
+                            <p className="font-semibold text-[#1E1B4B]">{c.translations.en.title}</p>
+                            <p className="mt-0.5 text-[11px] text-[#475569]">
+                              {ui.flowLabels[c.onboardingFlow]} · {translatedCount}/21 langs
+                              {!c.isPublished ? ' · Draft' : ''}
                             </p>
                           </button>
-                        );
-                      })
-                    : bootstrap.packages.map((p) => {
-                        const translatedCount = Object.keys(p.translations).length;
-                        const selected = p.id === currentPkg?.id;
-                        return (
                           <button
-                            key={p.id}
+                            type="button"
+                            aria-label={`Delete ${c.translations.en.title}`}
+                            onClick={() => requestDeleteCourse(c)}
+                            className="p-1.5 text-[#B91C1C] hover:bg-[#FEF2F2] rounded cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  : bootstrap.packages.map((p) => {
+                      const translatedCount = Object.keys(p.translations).length;
+                      const selected = p.id === currentPkg?.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`p-3 rounded-md border text-xs transition-colors flex items-start justify-between gap-2 ${
+                            selected
+                              ? 'bg-[#FAF9F6] border-[#1E1B4B]'
+                              : 'bg-white border-[#E6E2D8] hover:border-[#1E1B4B]'
+                          }`}
+                        >
+                          <button
                             type="button"
                             onClick={() => {
                               setSelectedPkgId(p.id);
                               setPkgDraft(null);
                             }}
-                            className={`w-full text-start p-3 rounded-md border text-xs transition-colors cursor-pointer ${
-                              selected
-                                ? 'bg-[#FAF8F3] border-[#0F4C3A] text-[#15221D]'
-                                : 'bg-white border-[#E5E1D6] text-[#52635C] hover:border-[#0F4C3A]'
-                            }`}
+                            className="flex-1 text-start cursor-pointer"
                           >
-                            <p className="font-semibold text-[#15221D]">
+                            <p className="font-semibold text-[#1E1B4B]">
                               {p.translations.en.name} (${p.monthlyFeeUsd}/mo)
                             </p>
-                            <p className="mt-0.5 text-[11px]">
-                              {ui.flowLabels[p.onboardingFlow]} · {translatedCount}/21 languages
+                            <p className="mt-0.5 text-[11px] text-[#475569]">
+                              {ui.flowLabels[p.onboardingFlow]} · {translatedCount}/21 langs
                             </p>
                           </button>
-                        );
-                      })}
-                </div>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${p.translations.en.name}`}
+                            onClick={() => requestDeletePackage(p)}
+                            className="p-1.5 text-[#B91C1C] hover:bg-[#FEF2F2] rounded cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
               </div>
             </div>
 
-            {/* Flow & 21-Language Editor column */}
+            {/* Flow & 21-Language Editor Column */}
             <div className="lg:col-span-8 space-y-5">
               {cmsKind === 'course' && currentCourse && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md text-xs">
                     <div>
-                      <label className="block text-xs font-semibold text-[#15221D] mb-1">
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">
                         Onboarding Workflow Mode
                       </label>
                       <select
@@ -700,7 +1343,7 @@ export function AdminPortal({
                             onboardingFlow: e.target.value as OnboardingFlowType,
                           })
                         }
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                        className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                       >
                         {FLOW_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -710,7 +1353,7 @@ export function AdminPortal({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#15221D] mb-1">
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">
                         Stripe Payment Link (optional)
                       </label>
                       <input
@@ -726,22 +1369,55 @@ export function AdminPortal({
                           })
                         }
                         placeholder="https://buy.stripe.com/..."
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                        className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                       />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">
+                        Optional Cover Image URL
+                      </label>
+                      <input
+                        type="url"
+                        value={currentCourse.imageUrl || ''}
+                        onChange={(e) =>
+                          setCourseDraft({
+                            ...currentCourse,
+                            imageUrl: e.target.value,
+                          })
+                        }
+                        placeholder="https://... (leave empty for no photo)"
+                        className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                      />
+                    </div>
+                    <div className="flex items-end pb-2">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={currentCourse.isPublished}
+                          onChange={(e) =>
+                            setCourseDraft({
+                              ...currentCourse,
+                              isPublished: e.target.checked,
+                            })
+                          }
+                          className="accent-[#1E1B4B]"
+                        />
+                        <span className="font-semibold text-[#1E1B4B]">Published on Public Site</span>
+                      </label>
                     </div>
                   </div>
 
                   {/* 21-Language Version Selector */}
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-[#15221D] inline-flex items-center gap-1.5">
-                        <Globe className="w-3.5 h-3.5 text-[#0F4C3A]" />
-                        <span>Edit Language Version (blank fields automatically display English)</span>
+                      <label className="text-xs font-semibold text-[#1E1B4B] inline-flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-[#F59E0B]" />
+                        <span>Language Version (blank fields display English)</span>
                       </label>
                       <select
                         value={editLang}
                         onChange={(e) => setEditLang(e.target.value as LanguageCode)}
-                        className="px-3 py-1.5 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                        className="min-h-10 px-3 py-1.5 text-xs bg-white border border-[#E6E2D8] rounded-md"
                       >
                         {LANGUAGES.map((l) => {
                           const hasTrans = Boolean(currentCourse.translations[l.code]?.title);
@@ -757,19 +1433,19 @@ export function AdminPortal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
-                        <label className="block text-[#52635C] mb-1">
-                          Title ({editLang.toUpperCase()}) · EN: {currentCourse.translations.en.title}
+                        <label className="block text-[#5C4033] mb-1">
+                          Title ({editLang.toUpperCase()})
                         </label>
                         <input
                           type="text"
                           value={currentCourse.translations[editLang]?.title || ''}
                           onChange={(e) => updateCourseTranslationField('title', e.target.value)}
                           placeholder={currentCourse.translations.en.title}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div>
-                        <label className="block text-[#52635C] mb-1">
+                        <label className="block text-[#5C4033] mb-1">
                           Subtitle ({editLang.toUpperCase()})
                         </label>
                         <input
@@ -777,11 +1453,11 @@ export function AdminPortal({
                           value={currentCourse.translations[editLang]?.subtitle || ''}
                           onChange={(e) => updateCourseTranslationField('subtitle', e.target.value)}
                           placeholder={currentCourse.translations.en.subtitle}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-[#52635C] mb-1">
+                        <label className="block text-[#5C4033] mb-1">
                           Description ({editLang.toUpperCase()})
                         </label>
                         <textarea
@@ -789,27 +1465,27 @@ export function AdminPortal({
                           value={currentCourse.translations[editLang]?.description || ''}
                           onChange={(e) => updateCourseTranslationField('description', e.target.value)}
                           placeholder={currentCourse.translations.en.description}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div>
-                        <label className="block text-[#52635C] mb-1">Age Group Label</label>
+                        <label className="block text-[#5C4033] mb-1">Age Group Label</label>
                         <input
                           type="text"
                           value={currentCourse.translations[editLang]?.ageGroup || ''}
                           onChange={(e) => updateCourseTranslationField('ageGroup', e.target.value)}
                           placeholder={currentCourse.translations.en.ageGroup}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div>
-                        <label className="block text-[#52635C] mb-1">Custom Button Label</label>
+                        <label className="block text-[#5C4033] mb-1">Custom Button Label</label>
                         <input
                           type="text"
                           value={currentCourse.translations[editLang]?.ctaLabel || ''}
                           onChange={(e) => updateCourseTranslationField('ctaLabel', e.target.value)}
                           placeholder={ui.flowCtas[currentCourse.onboardingFlow]}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                     </div>
@@ -819,10 +1495,10 @@ export function AdminPortal({
                         type="button"
                         disabled={busy}
                         onClick={handleSaveCourse}
-                        className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-2 min-h-11 px-5 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
                       >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{busy ? 'Publishing...' : 'Publish Course & Flow'}</span>
+                        <Save className="w-3.5 h-3.5 text-[#F59E0B]" />
+                        <span>{busy ? 'Publishing...' : 'Save Course Changes'}</span>
                       </button>
                     </div>
                   </div>
@@ -831,22 +1507,48 @@ export function AdminPortal({
 
               {cmsKind === 'package' && currentPkg && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md text-xs">
                     <div>
-                      <label className="block font-semibold text-[#15221D] mb-1">Monthly Fee ($)</label>
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">Monthly Fee ($)</label>
                       <input
                         type="number"
                         min={0}
-                        max={2000}
+                        max={5000}
                         value={currentPkg.monthlyFeeUsd}
                         onChange={(e) =>
                           setPkgDraft({ ...currentPkg, monthlyFeeUsd: Number(e.target.value) })
                         }
-                        className="w-full px-3 py-2 font-mono bg-white border border-[#E5E1D6] rounded-md tabular-nums"
+                        className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#15221D] mb-1">
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">Sessions / Week</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={7}
+                        value={currentPkg.sessionsPerWeek}
+                        onChange={(e) =>
+                          setPkgDraft({ ...currentPkg, sessionsPerWeek: Number(e.target.value) })
+                        }
+                        className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">Minutes / Session</label>
+                      <input
+                        type="number"
+                        min={15}
+                        max={180}
+                        value={currentPkg.minutesPerSession}
+                        onChange={(e) =>
+                          setPkgDraft({ ...currentPkg, minutesPerSession: Number(e.target.value) })
+                        }
+                        className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">
                         Onboarding Workflow
                       </label>
                       <select
@@ -857,7 +1559,7 @@ export function AdminPortal({
                             onboardingFlow: e.target.value as OnboardingFlowType,
                           })
                         }
-                        className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                        className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                       >
                         {FLOW_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -866,8 +1568,8 @@ export function AdminPortal({
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block font-semibold text-[#15221D] mb-1">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-[#1E1B4B] mb-1">
                         Stripe Payment Link
                       </label>
                       <input
@@ -883,20 +1585,44 @@ export function AdminPortal({
                           })
                         }
                         placeholder="https://buy.stripe.com/..."
-                        className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                        className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                       />
+                    </div>
+                    <div className="sm:col-span-3 flex flex-wrap gap-6 pt-1">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={currentPkg.featured}
+                          onChange={(e) =>
+                            setPkgDraft({ ...currentPkg, featured: e.target.checked })
+                          }
+                          className="accent-[#1E1B4B]"
+                        />
+                        <span className="font-semibold text-[#1E1B4B]">Featured Plan</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={currentPkg.isPublished}
+                          onChange={(e) =>
+                            setPkgDraft({ ...currentPkg, isPublished: e.target.checked })
+                          }
+                          className="accent-[#1E1B4B]"
+                        />
+                        <span className="font-semibold text-[#1E1B4B]">Published on Public Site</span>
+                      </label>
                     </div>
                   </div>
 
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-[#15221D]">
+                      <label className="text-xs font-semibold text-[#1E1B4B]">
                         Package Language Version (blank falls back to English)
                       </label>
                       <select
                         value={editLang}
                         onChange={(e) => setEditLang(e.target.value as LanguageCode)}
-                        className="px-3 py-1.5 text-xs bg-white border border-[#E5E1D6] rounded-md"
+                        className="min-h-10 px-3 py-1.5 text-xs bg-white border border-[#E6E2D8] rounded-md"
                       >
                         {LANGUAGES.map((l) => (
                           <option key={l.code} value={l.code}>
@@ -908,33 +1634,33 @@ export function AdminPortal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
-                        <label className="block text-[#52635C] mb-1">Package Name</label>
+                        <label className="block text-[#5C4033] mb-1">Package Name</label>
                         <input
                           type="text"
                           value={currentPkg.translations[editLang]?.name || ''}
                           onChange={(e) => updatePkgTranslationField('name', e.target.value)}
                           placeholder={currentPkg.translations.en.name}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div>
-                        <label className="block text-[#52635C] mb-1">Target Audience</label>
+                        <label className="block text-[#5C4033] mb-1">Target Audience</label>
                         <input
                           type="text"
                           value={currentPkg.translations[editLang]?.audience || ''}
                           onChange={(e) => updatePkgTranslationField('audience', e.target.value)}
                           placeholder={currentPkg.translations.en.audience}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-[#52635C] mb-1">Summary</label>
+                        <label className="block text-[#5C4033] mb-1">Summary</label>
                         <textarea
                           rows={2}
                           value={currentPkg.translations[editLang]?.summary || ''}
                           onChange={(e) => updatePkgTranslationField('summary', e.target.value)}
                           placeholder={currentPkg.translations.en.summary}
-                          className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                          className="w-full px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                         />
                       </div>
                     </div>
@@ -944,10 +1670,10 @@ export function AdminPortal({
                         type="button"
                         disabled={busy}
                         onClick={handleSavePackage}
-                        className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-2 min-h-11 px-5 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
                       >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{busy ? 'Saving...' : 'Save Package & Flow'}</span>
+                        <Save className="w-3.5 h-3.5 text-[#F59E0B]" />
+                        <span>{busy ? 'Saving...' : 'Save Package Changes'}</span>
                       </button>
                     </div>
                   </div>
@@ -958,59 +1684,318 @@ export function AdminPortal({
         </div>
       )}
 
-      {/* TAB 3: Teachers & Guardian-Student Family Linking */}
+      {/* TAB 3: Site Settings & Institutional Roadmap Editor */}
+      {activeTab === 'site' && (
+        <form
+          onSubmit={handleSaveSiteSettings}
+          className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-6 text-xs"
+        >
+          <div className="border-b border-[#F3F1EC] pb-4">
+            <h3 className="font-display text-lg font-bold text-[#1E1B4B] flex items-center gap-2">
+              <LayoutTemplate className="w-4 h-4 text-[#F59E0B]" />
+              <span>Homepage Settings, Pillars &amp; Institutional Roadmap</span>
+            </h3>
+            <p className="text-xs text-[#475569] mt-1">
+              Customize public headlines, key metrics, roadmap milestones, footer tagline, and contact info without touching code. Blank headline fields automatically use translated defaults.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Brand Display Name</label>
+              <input
+                type="text"
+                value={siteDraft.brandName}
+                onChange={(e) => setSiteDraft({ ...siteDraft, brandName: e.target.value })}
+                placeholder="Tazdeed"
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Hero Kicker (optional override)</label>
+              <input
+                type="text"
+                value={siteDraft.heroKicker}
+                onChange={(e) => setSiteDraft({ ...siteDraft, heroKicker: e.target.value })}
+                placeholder="Leave blank for automatic 21-language translation"
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Hero Headline (optional override)</label>
+              <input
+                type="text"
+                value={siteDraft.heroTitle}
+                onChange={(e) => setSiteDraft({ ...siteDraft, heroTitle: e.target.value })}
+                placeholder="Leave blank for translated default headline"
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Hero Subtitle (optional override)</label>
+              <textarea
+                rows={2}
+                value={siteDraft.heroSubtitle}
+                onChange={(e) => setSiteDraft({ ...siteDraft, heroSubtitle: e.target.value })}
+                placeholder="Leave blank for translated default subtitle"
+                className="w-full px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Contact Email (public footer)</label>
+              <input
+                type="email"
+                value={siteDraft.contactEmail || ''}
+                onChange={(e) => setSiteDraft({ ...siteDraft, contactEmail: e.target.value })}
+                placeholder="contact@tazdeed.com"
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Contact WhatsApp (public footer)</label>
+              <input
+                type="text"
+                value={siteDraft.contactWhatsapp || ''}
+                onChange={(e) => setSiteDraft({ ...siteDraft, contactWhatsapp: e.target.value })}
+                placeholder="+880 / +44 / +1..."
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-[#1E1B4B] mb-1">Footer Tagline (optional override)</label>
+              <input
+                type="text"
+                value={siteDraft.footerTagline}
+                onChange={(e) => setSiteDraft({ ...siteDraft, footerTagline: e.target.value })}
+                placeholder="Tazdeed · Private 1-on-1 Quran & Islamic Education Worldwide"
+                className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+              />
+            </div>
+          </div>
+
+          {/* Hero Pillars Editor */}
+          <div className="pt-4 border-t border-[#F3F1EC] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-[#1E1B4B]">Hero Pillars (up to 3 highlights)</p>
+                <p className="text-[#475569]">When empty, the hero automatically shows live database counts.</p>
+              </div>
+              <button
+                type="button"
+                disabled={siteDraft.heroPillars.length >= 3}
+                onClick={() =>
+                  setSiteDraft({
+                    ...siteDraft,
+                    heroPillars: [...siteDraft.heroPillars, { value: '', label: '' }],
+                  })
+                }
+                className="inline-flex items-center gap-1 min-h-9 px-3 py-1.5 font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer disabled:opacity-40"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#F59E0B]" />
+                <span>Add Pillar</span>
+              </button>
+            </div>
+            <div className="space-y-2">
+              {siteDraft.heroPillars.map((pillar, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input
+                    type="text"
+                    value={pillar.value}
+                    onChange={(e) => {
+                      const next = [...siteDraft.heroPillars];
+                      next[idx] = { ...next[idx], value: e.target.value };
+                      setSiteDraft({ ...siteDraft, heroPillars: next });
+                    }}
+                    placeholder="Value (e.g., 1-on-1)"
+                    className="sm:col-span-4 min-h-10 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={pillar.label}
+                    onChange={(e) => {
+                      const next = [...siteDraft.heroPillars];
+                      next[idx] = { ...next[idx], label: e.target.value };
+                      setSiteDraft({ ...siteDraft, heroPillars: next });
+                    }}
+                    placeholder="Label (e.g., Private live classes)"
+                    className="sm:col-span-7 min-h-10 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove pillar"
+                    onClick={() =>
+                      setSiteDraft({
+                        ...siteDraft,
+                        heroPillars: siteDraft.heroPillars.filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="sm:col-span-1 min-h-10 inline-flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Roadmap Steps Editor */}
+          <div className="pt-4 border-t border-[#F3F1EC] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-[#1E1B4B]">Institutional Roadmap Milestones</p>
+                <p className="text-[#475569]">Add your academy&apos;s real stages and milestones.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setSiteDraft({
+                    ...siteDraft,
+                    roadmapSteps: [
+                      ...siteDraft.roadmapSteps,
+                      {
+                        id: `step-${Date.now()}`,
+                        numberLabel: `${String(siteDraft.roadmapSteps.length + 1).padStart(2, '0')}.`,
+                        title: '',
+                        description: '',
+                      },
+                    ],
+                  })
+                }
+                className="inline-flex items-center gap-1 min-h-9 px-3 py-1.5 font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#F59E0B]" />
+                <span>Add Milestone</span>
+              </button>
+            </div>
+            <div className="space-y-3">
+              {siteDraft.roadmapSteps.map((step, idx) => (
+                <div
+                  key={step.id || idx}
+                  className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start"
+                >
+                  <input
+                    type="text"
+                    value={step.numberLabel}
+                    onChange={(e) => {
+                      const next = [...siteDraft.roadmapSteps];
+                      next[idx] = { ...next[idx], numberLabel: e.target.value };
+                      setSiteDraft({ ...siteDraft, roadmapSteps: next });
+                    }}
+                    placeholder="01."
+                    className="sm:col-span-2 min-h-10 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={step.title}
+                    onChange={(e) => {
+                      const next = [...siteDraft.roadmapSteps];
+                      next[idx] = { ...next[idx], title: e.target.value };
+                      setSiteDraft({ ...siteDraft, roadmapSteps: next });
+                    }}
+                    placeholder="Milestone title"
+                    className="sm:col-span-4 min-h-10 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                  <input
+                    type="text"
+                    value={step.description}
+                    onChange={(e) => {
+                      const next = [...siteDraft.roadmapSteps];
+                      next[idx] = { ...next[idx], description: e.target.value };
+                      setSiteDraft({ ...siteDraft, roadmapSteps: next });
+                    }}
+                    placeholder="Milestone description"
+                    className="sm:col-span-5 min-h-10 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove milestone"
+                    onClick={() =>
+                      setSiteDraft({
+                        ...siteDraft,
+                        roadmapSteps: siteDraft.roadmapSteps.filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="sm:col-span-1 min-h-10 inline-flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2 border-t border-[#F3F1EC]">
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center gap-2 min-h-11 px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-4 h-4 text-[#F59E0B]" />
+              <span>{busy ? 'Saving...' : 'Save Site Settings & Roadmap'}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* TAB 4: Teachers Full CRUD & Guardian-Student Family Linking */}
       {activeTab === 'people' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-5">
+          <div className="lg:col-span-6 bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
             <div>
-              <h3 className="font-display text-lg font-semibold text-[#15221D]">
+              <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
                 Guardian ↔ Student Family Links
               </h3>
-              <p className="text-xs text-[#52635C]">
+              <p className="text-xs text-[#475569]">
                 Guardians can add children themselves, and Admins can manually link or unlink any accounts here.
               </p>
             </div>
 
-            <form onSubmit={handleLinkFamily} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
-              <div>
-                <label className="block text-xs text-[#52635C] mb-1">Guardian</label>
-                <select
-                  value={linkGuardianId}
-                  onChange={(e) => setLinkGuardianId(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs bg-[#FAF8F3] border border-[#E5E1D6] rounded-md"
+            {state.guardians.length === 0 || state.students.length === 0 ? (
+              <p className="text-xs text-[#475569] bg-[#FAF9F6] border border-[#E6E2D8] rounded-md p-4">
+                At least one Guardian and one Student are needed to create a manual family link.
+              </p>
+            ) : (
+              <form onSubmit={handleLinkFamily} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                <div>
+                  <label className="block text-xs text-[#5C4033] mb-1">Guardian</label>
+                  <select
+                    value={linkGuardianId}
+                    onChange={(e) => setLinkGuardianId(e.target.value)}
+                    className="w-full min-h-11 px-2.5 py-2 text-xs bg-[#FAF9F6] border border-[#E6E2D8] rounded-md"
+                  >
+                    {state.guardians.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#5C4033] mb-1">Student</label>
+                  <select
+                    value={linkStudentId}
+                    onChange={(e) => setLinkStudentId(e.target.value)}
+                    className="w-full min-h-11 px-2.5 py-2 text-xs bg-[#FAF9F6] border border-[#E6E2D8] rounded-md"
+                  >
+                    {state.students.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 px-3 py-2 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer"
                 >
-                  {state.guardians.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#52635C] mb-1">Student</label>
-                <select
-                  value={linkStudentId}
-                  onChange={(e) => setLinkStudentId(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs bg-[#FAF8F3] border border-[#E5E1D6] rounded-md"
-                >
-                  {state.students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>Link Accounts</span>
-              </button>
-            </form>
+                  <Link2 className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  <span>Link</span>
+                </button>
+              </form>
+            )}
 
-            <div className="divide-y divide-[#F2EFE7] text-xs pt-2">
+            <div className="divide-y divide-[#F3F1EC] text-xs pt-2">
               {state.links.map((lnk) => {
                 const g = state.guardians.find((x) => x.id === lnk.guardianId);
                 const s = state.students.find((x) => x.id === lnk.studentId);
@@ -1018,13 +2003,13 @@ export function AdminPortal({
                 return (
                   <div key={lnk.id} className="py-2.5 flex items-center justify-between gap-2">
                     <div>
-                      <p className="font-medium text-[#15221D]">{label}</p>
-                      <p className="text-[#52635C]">Linked via {lnk.linkedBy.replace('_', ' ')}</p>
+                      <p className="font-medium text-[#1E1B4B]">{label}</p>
+                      <p className="text-[#475569]">Linked via {lnk.linkedBy.replace('_', ' ')}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => requestUnlink(lnk.id, label)}
-                      className="inline-flex items-center gap-1 text-[#B91C1C] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 min-h-9 px-2 text-[#B91C1C] hover:underline cursor-pointer"
                     >
                       <Unlink className="w-3.5 h-3.5" />
                       <span>Unlink</span>
@@ -1032,99 +2017,208 @@ export function AdminPortal({
                   </div>
                 );
               })}
+              {state.links.length === 0 && (
+                <p className="py-3 text-[#475569]">No family links created yet.</p>
+              )}
             </div>
           </div>
 
-          <div className="lg:col-span-6 bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-5">
-            <div>
-              <h3 className="font-display text-lg font-semibold text-[#15221D]">
-                Onboard New Teacher
-              </h3>
-              <p className="text-xs text-[#52635C]">
-                Scale beyond the founding brothers smoothly as international enrollment grows.
-              </p>
+          <div className="lg:col-span-6 bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#1E1B4B]">
+                  {editingTeacherId ? 'Edit Instructor Profile' : 'Add New Instructor'}
+                </h3>
+                <p className="text-xs text-[#475569]">
+                  Manage faculty profiles displayed on the public website and Teacher Portal.
+                </p>
+              </div>
+              {editingTeacherId && (
+                <button
+                  type="button"
+                  onClick={resetTeacherForm}
+                  className="text-xs text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
             </div>
 
-            <form onSubmit={handleAddTeacher} className="space-y-3 text-xs">
+            <form onSubmit={handleSaveTeacher} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[#52635C] mb-1">Full Name</label>
+                  <label className="block text-[#5C4033] mb-1">Full Name *</label>
                   <input
                     type="text"
                     required
                     value={newTeacherName}
                     onChange={(e) => setNewTeacherName(e.target.value)}
-                    placeholder="e.g., Ustadh Bilal Karim"
-                    className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                    placeholder="Instructor full name"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                   />
                 </div>
                 <div>
-                  <label className="block text-[#52635C] mb-1">Email</label>
+                  <label className="block text-[#5C4033] mb-1">Email *</label>
                   <input
                     type="email"
                     required
                     value={newTeacherEmail}
                     onChange={(e) => setNewTeacherEmail(e.target.value)}
-                    placeholder="bilal@tazdeed.com"
-                    className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                    placeholder="instructor@tazdeed.com"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                   />
                 </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                 <div>
-                  <label className="block text-[#52635C] mb-1">Role Title</label>
+                  <label className="block text-[#5C4033] mb-1">Role Title</label>
                   <input
                     type="text"
                     value={newTeacherRole}
                     onChange={(e) => setNewTeacherRole(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-[#E5E1D6] rounded-md"
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
                   />
                 </div>
-                <label className="inline-flex items-center gap-2 pt-4 cursor-pointer">
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Timezone</label>
+                  <input
+                    type="text"
+                    value={newTeacherTimezone}
+                    onChange={(e) => setNewTeacherTimezone(e.target.value)}
+                    placeholder="Asia/Dhaka or UTC"
+                    className="w-full min-h-11 px-3 py-2 font-mono bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Languages (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={newTeacherLanguages}
+                    onChange={(e) => setNewTeacherLanguages(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5C4033] mb-1">Specialties (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={newTeacherSpecialties}
+                    onChange={(e) => setNewTeacherSpecialties(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[#5C4033] mb-1">Bio</label>
+                  <textarea
+                    rows={2}
+                    value={newTeacherBio}
+                    onChange={(e) => setNewTeacherBio(e.target.value)}
+                    placeholder="Brief teaching background and methodology..."
+                    className="w-full px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[#5C4033] mb-1">
+                    Optional Portrait URL (leave blank for monogram crest)
+                  </label>
+                  <input
+                    type="url"
+                    value={newTeacherAvatarUrl}
+                    onChange={(e) => setNewTeacherAvatarUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full min-h-11 px-3 py-2 bg-white border border-[#E6E2D8] rounded-md"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newTeacherHafiz}
                     onChange={(e) => setNewTeacherHafiz(e.target.checked)}
-                    className="accent-[#0F4C3A]"
+                    className="accent-[#1E1B4B]"
                   />
-                  <span className="text-[#15221D] font-medium">Certified Hafiz of the Quran</span>
+                  <span className="text-[#1E1B4B] font-medium">Certified Hafiz of the Quran</span>
                 </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50"
+                >
+                  {editingTeacherId ? (
+                    <Save className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  )}
+                  <span>{editingTeacherId ? 'Update Instructor' : 'Add Instructor'}</span>
+                </button>
               </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Teacher</span>
-              </button>
             </form>
+
+            {/* Existing Teachers List */}
+            <div className="pt-4 border-t border-[#F3F1EC] space-y-2">
+              <p className="text-xs font-semibold text-[#1E1B4B]">
+                Directory ({bootstrap.teachers.length})
+              </p>
+              {bootstrap.teachers.length === 0 ? (
+                <p className="text-xs text-[#475569]">No instructors added yet.</p>
+              ) : (
+                <div className="divide-y divide-[#F3F1EC] text-xs">
+                  {bootstrap.teachers.map((t) => (
+                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#1E1B4B] truncate">{t.name}</p>
+                        <p className="text-[#475569] truncate">
+                          {t.email} · {t.translations.en.roleTitle}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditTeacher(t)}
+                          aria-label={`Edit ${t.name}`}
+                          className="p-2 text-[#1E1B4B] hover:bg-[#FAF9F6] rounded cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeleteTeacher(t)}
+                          aria-label={`Delete ${t.name}`}
+                          className="p-2 text-[#B91C1C] hover:bg-[#FEF2F2] rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 4: Dual-Database Two-Way Sync (Supabase <-> Google Sheets/Drive/Calendar) */}
+      {/* TAB 5: Dual-Database Two-Way Sync (Supabase <-> Google Sheets/Drive/Calendar) */}
       {activeTab === 'sync' && (
         <div className="space-y-6">
-          <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F2EFE7] pb-4">
+          <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F3F1EC] pb-4">
               <div className="space-y-1">
-                <h3 className="font-display text-lg font-semibold text-[#15221D] flex items-center gap-2">
-                  <Database className="w-4 h-4 text-[#0F4C3A]" />
+                <h3 className="font-display text-lg font-bold text-[#1E1B4B] flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#F59E0B]" />
                   <span>Google Workspace Connection (Sheets · Calendar · Meet · Drive)</span>
                 </h3>
-                <p className="text-xs text-[#52635C]">
+                <p className="text-xs text-[#475569]">
                   Sign in with your Google account to run real Two-Way Sync with Google Sheets, schedule Google Meet classes, and archive reports in Google Drive.
                 </p>
               </div>
 
               {googleToken ? (
                 <div className="flex items-center gap-3 text-xs">
-                  <span className="text-[#0F4C3A] font-medium">Connected: {googleEmail}</span>
+                  <span className="text-[#1E1B4B] font-medium">Connected: {googleEmail}</span>
                   <button
                     type="button"
                     onClick={onGoogleSignOut}
-                    className="px-3 py-1.5 border border-[#E5E1D6] rounded-md hover:border-[#B91C1C] text-[#52635C] cursor-pointer"
+                    className="min-h-10 px-3 py-1.5 border border-[#E6E2D8] rounded-md hover:border-[#B91C1C] text-[#475569] cursor-pointer"
                   >
                     Disconnect
                   </button>
@@ -1135,11 +2229,11 @@ export function AdminPortal({
             </div>
 
             {!googleToken ? (
-              <div className="p-6 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md text-center space-y-2">
-                <p className="text-sm font-medium text-[#15221D]">
+              <div className="p-6 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md text-center space-y-2">
+                <p className="text-sm font-semibold text-[#1E1B4B]">
                   Connect Google Workspace to unlock live Sheets Two-Way Sync, Calendar + Meet, and Drive Backups
                 </p>
-                <p className="text-xs text-[#52635C] max-w-xl mx-auto">
+                <p className="text-xs text-[#475569] max-w-xl mx-auto">
                   Your access token stays strictly in browser memory during this session and is never stored in localStorage. Every write operation asks for your confirmation first.
                 </p>
               </div>
@@ -1148,7 +2242,7 @@ export function AdminPortal({
                 {/* Sheets Two-Way Sync */}
                 <div className="lg:col-span-7 space-y-4">
                   <div>
-                    <label className="block text-xs font-semibold text-[#15221D] mb-1">
+                    <label className="block text-xs font-semibold text-[#1E1B4B] mb-1">
                       Master Google Spreadsheet ID
                     </label>
                     <div className="flex flex-wrap gap-2">
@@ -1157,12 +2251,12 @@ export function AdminPortal({
                         value={spreadsheetId}
                         onChange={(e) => setSpreadsheetId(e.target.value)}
                         placeholder="Paste existing Spreadsheet ID or create a new workbook"
-                        className="flex-1 min-w-[220px] px-3 py-2 text-xs font-mono bg-[#FAF8F3] border border-[#E5E1D6] rounded-md"
+                        className="flex-1 min-w-[200px] min-h-11 px-3 py-2 text-xs font-mono bg-[#FAF9F6] border border-[#E6E2D8] rounded-md"
                       />
                       <button
                         type="button"
                         onClick={requestCreateMasterSheet}
-                        className="px-3.5 py-2 text-xs font-medium text-[#15221D] border border-[#E5E1D6] bg-white hover:border-[#0F4C3A] rounded-md cursor-pointer whitespace-nowrap"
+                        className="min-h-11 px-3.5 py-2 text-xs font-medium text-[#1E1B4B] border border-[#E6E2D8] bg-white hover:border-[#1E1B4B] rounded-md cursor-pointer whitespace-nowrap"
                       >
                         Create New Workbook
                       </button>
@@ -1172,10 +2266,10 @@ export function AdminPortal({
                         href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-[#0F4C3A] hover:underline mt-1.5"
+                        className="inline-flex items-center gap-1 text-[11px] text-[#1E1B4B] hover:underline mt-1.5"
                       >
                         <span>Open in Google Sheets</span>
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3 text-[#F59E0B]" />
                       </a>
                     )}
                   </div>
@@ -1184,93 +2278,99 @@ export function AdminPortal({
                     <button
                       type="button"
                       onClick={requestPushToSheets}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded-md cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer"
                     >
-                      <ArrowUpFromLine className="w-3.5 h-3.5" />
+                      <ArrowUpFromLine className="w-3.5 h-3.5 text-[#F59E0B]" />
                       <span>Push to Google Sheets</span>
                     </button>
                     <button
                       type="button"
                       onClick={requestPullFromSheets}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#15221D] bg-[#FAF8F3] border border-[#E5E1D6] hover:border-[#0F4C3A] rounded-md cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
                     >
-                      <ArrowDownToLine className="w-3.5 h-3.5" />
+                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#1E1B4B]" />
                       <span>Pull from Google Sheets</span>
                     </button>
                     <button
                       type="button"
                       onClick={requestDriveBackup}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#15221D] bg-[#FAF8F3] border border-[#E5E1D6] hover:border-[#0F4C3A] rounded-md cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer"
                     >
-                      <FolderArchive className="w-3.5 h-3.5" />
+                      <FolderArchive className="w-3.5 h-3.5 text-[#1E1B4B]" />
                       <span>Backup Reports to Drive</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Live Calendar + Google Meet Event */}
-                <div className="lg:col-span-5 p-4 bg-[#FAF8F3] border border-[#E5E1D6] rounded-md space-y-3 text-xs">
-                  <p className="font-semibold text-[#15221D] flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-[#0F4C3A]" />
+                <div className="lg:col-span-5 p-4 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-3 text-xs">
+                  <p className="font-semibold text-[#1E1B4B] flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#F59E0B]" />
                     <span>Schedule Live Calendar + Google Meet Class</span>
                   </p>
-                  <div>
-                    <label className="block text-[#52635C] mb-1">Student</label>
-                    <select
-                      value={calStudentId}
-                      onChange={(e) => setCalStudentId(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-white border border-[#E5E1D6] rounded"
-                    >
-                      {state.students.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.fullName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[#52635C] mb-1">Date &amp; Time (UTC)</label>
-                    <input
-                      type="datetime-local"
-                      value={calStartIso}
-                      onChange={(e) => setCalStartIso(e.target.value)}
-                      className="w-full px-2.5 py-1.5 font-mono bg-white border border-[#E5E1D6] rounded"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={requestCreateCalendarMeet}
-                    className="w-full py-2 font-semibold text-white bg-[#0F4C3A] hover:bg-[#0B3A2C] rounded cursor-pointer"
-                  >
-                    Create Calendar Event &amp; Meet Link
-                  </button>
+                  {state.students.length === 0 ? (
+                    <p className="text-[#475569]">Enroll a student first to schedule a Google Meet event.</p>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-[#5C4033] mb-1">Student</label>
+                        <select
+                          value={calStudentId}
+                          onChange={(e) => setCalStudentId(e.target.value)}
+                          className="w-full min-h-10 px-2.5 py-1.5 bg-white border border-[#E6E2D8] rounded"
+                        >
+                          {state.students.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[#5C4033] mb-1">Date &amp; Time (UTC)</label>
+                        <input
+                          type="datetime-local"
+                          value={calStartIso}
+                          onChange={(e) => setCalStartIso(e.target.value)}
+                          className="w-full min-h-10 px-2.5 py-1.5 font-mono bg-white border border-[#E6E2D8] rounded"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={requestCreateCalendarMeet}
+                        className="w-full min-h-11 py-2 font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded cursor-pointer"
+                      >
+                        Create Calendar Event &amp; Meet Link
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
           </div>
 
           {/* Sync Audit History */}
-          <div className="bg-white border border-[#E5E1D6] rounded-lg p-6 space-y-3">
-            <h4 className="font-display text-base font-semibold text-[#15221D] flex items-center gap-2">
-              <RefreshCw className="w-4 h-4 text-[#B08D57]" />
+          <div className="bg-white border border-[#E6E2D8] rounded-lg p-5 sm:p-6 space-y-3">
+            <h4 className="font-display text-base font-bold text-[#1E1B4B] flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 text-[#F59E0B]" />
               <span>Dual-Database Sync Audit Log</span>
             </h4>
             {state.syncLogs.length === 0 ? (
-              <p className="text-xs text-[#52635C]">
+              <p className="text-xs text-[#475569]">
                 No sync operations executed in this session yet. Connect Google Workspace above to run your first two-way sync or Drive backup.
               </p>
             ) : (
-              <div className="divide-y divide-[#F2EFE7] text-xs">
+              <div className="divide-y divide-[#F3F1EC] text-xs">
                 {state.syncLogs.map((log) => (
                   <div key={log.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="font-mono text-[#0F4C3A] font-medium">
+                      <span className="font-mono text-[#1E1B4B] font-semibold">
                         {log.direction.replace(/_/g, ' ')}
                       </span>
-                      <span className="mx-2 text-[#B08D57]">·</span>
-                      <span className="text-[#15221D]">{log.summary}</span>
+                      <span className="mx-2 text-[#F59E0B]">·</span>
+                      <span className="text-[#1E293B]">{log.summary}</span>
                     </div>
-                    <span className="font-mono text-[#52635C] tabular-nums">
+                    <span className="font-mono text-[#475569] tabular-nums">
                       {new Date(log.timestamp).toLocaleTimeString()}
                     </span>
                   </div>
@@ -1281,17 +2381,10 @@ export function AdminPortal({
         </div>
       )}
 
-      {/* TAB 5: One-Click Supabase SQL, Google Apps Script & Bangla Guide (Single Source of Truth) */}
-      {activeTab === 'setup' && (
-        <AdminSetupHub
-          dataSource={bootstrap.dataSource}
-          coursesCount={bootstrap.courses.length}
-          busy={busy}
-          onRequestSeedStarterCatalog={requestSeedStarterCatalog}
-        />
-      )}
+      {/* TAB 6: One-Click Setup & Official Brand Kit */}
+      {activeTab === 'setup' && <AdminSetupHub dataSource={bootstrap.dataSource} />}
 
-      {/* Mandatory User Confirmation Dialog for Workspace & Destructive Actions */}
+      {/* Mandatory User Confirmation Dialog */}
       <ConfirmDialog
         open={Boolean(confirmState?.open)}
         title={confirmState?.title || ''}

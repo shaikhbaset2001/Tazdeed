@@ -103,13 +103,40 @@ export interface Teacher {
   id: string;
   name: string;
   email: string;
-  avatarUrl: string;
+  avatarUrl?: string;
   isHafiz: boolean;
   languages: string[];
   timezone: string;
   specialties: string[];
   weeklyAvailability: WeeklySlot[];
   translations: TranslationMap<TeacherTranslation>;
+  updatedAt: string;
+}
+
+export interface HeroPillar {
+  value: string;
+  label: string;
+}
+
+export interface RoadmapStep {
+  id: string;
+  numberLabel: string;
+  title: string;
+  description: string;
+}
+
+export interface SiteSettings {
+  brandName: string;
+  heroKicker: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPillars: HeroPillar[];
+  visionTitle: string;
+  visionSubtitle: string;
+  roadmapSteps: RoadmapStep[];
+  footerTagline: string;
+  contactEmail: string;
+  contactWhatsapp: string;
   updatedAt: string;
 }
 
@@ -269,6 +296,7 @@ export interface AcademyBootstrapPayload {
   hasAdminPasscodeEnv: boolean;
   isAdminClaimed: boolean;
   defaultSpreadsheetId: string;
+  siteSettings: SiteSettings;
   courses: Course[];
   packages: TuitionPackage[];
   teachers: Teacher[];

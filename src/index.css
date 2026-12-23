@@ -1,39 +1,75 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Playfair Display", "Amiri", "Noto Sans Bengali", Georgia, serif;
-  --font-sans: "Plus Jakarta Sans", "Noto Sans Bengali", "Amiri", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", "Noto Serif", Georgia, serif;
+  --font-sans: "DM Sans", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-ivory: #FAF8F3;
-  --color-linen: #F2EFE7;
-  --color-hairline: #E5E1D6;
-  --color-ink: #15221D;
-  --color-slate-muted: #52635C;
-  --color-emerald-deep: #0F4C3A;
-  --color-emerald-hover: #0B3A2C;
-  --color-gold-antique: #B08D57;
+  /* Official Tazdeed Signature Palette */
+  --color-indigo: #1E1B4B;
+  --color-indigo-hover: #151238;
+  --color-alabaster: #FAF9F6;
+  --color-alabaster-soft: #F3F1EC;
+  --color-hairline: #E6E2D8;
+  --color-saffron: #F59E0B;
+  --color-saffron-hover: #D97706;
+  --color-walnut: #5C4033;
+  --color-slate-deep: #1E293B;
+  --color-slate-muted: #475569;
 }
 
 @layer base {
+  :root {
+    --tazdeed-display-font: "Outfit", "Noto Serif", ui-sans-serif, system-ui, sans-serif;
+    --tazdeed-body-font: "DM Sans", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  /* Locked Multilingual Typography Matrix */
+  html[lang="en"] {
+    --tazdeed-display-font: "Outfit", ui-sans-serif, system-ui, sans-serif;
+    --tazdeed-body-font: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  html[lang="bn"] {
+    --tazdeed-display-font: "Noto Serif Bengali", "Noto Serif", serif;
+    --tazdeed-body-font: "Noto Sans Bengali", "Noto Sans", sans-serif;
+  }
+
+  html[lang="ar"],
+  html[dir="rtl"] {
+    --tazdeed-display-font: "Scheherazade New", "Noto Serif", serif;
+    --tazdeed-body-font: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  }
+
+  html:not([lang="en"]):not([lang="bn"]):not([lang="ar"]):not([dir="rtl"]) {
+    --tazdeed-display-font: "Noto Serif", "Outfit", serif;
+    --tazdeed-body-font: "Noto Sans", "DM Sans", sans-serif;
+  }
+
   html {
-    font-family: var(--font-sans);
-    background-color: var(--color-ivory);
-    color: var(--color-ink);
+    font-family: var(--tazdeed-body-font);
+    background-color: var(--color-alabaster);
+    color: var(--color-slate-deep);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
-  h1, h2, h3 {
-    font-family: var(--font-display);
+  body {
+    font-family: var(--tazdeed-body-font);
+    background-color: var(--color-alabaster);
+    color: var(--color-slate-deep);
+    overflow-x: clip;
   }
 
-  [dir="rtl"] h1,
-  [dir="rtl"] h2,
-  [dir="rtl"] h3,
-  [dir="rtl"] body {
-    font-family: "Amiri", "Plus Jakarta Sans", serif;
+  h1, h2, h3, .font-display {
+    font-family: var(--tazdeed-display-font);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-saffron);
+    outline-offset: 2px;
   }
 }
 

@@ -12,6 +12,7 @@ import type {
   PaymentRecord,
   PortalStatePayload,
   ProgressReport,
+  SiteSettings,
   Student,
   SyncLog,
   Teacher,
@@ -20,9 +21,12 @@ import type {
 import {
   claimAdminPasscode as claimLocalAdminPasscode,
   db,
+  defaultSiteSettings,
   getSupabaseClient,
   hasAdminPasscodeEnv,
   isAdminClaimed as isLocalAdminClaimed,
+  localSiteSettings,
+  setLocalSiteSettings,
   verifyAdminPasscode as verifyLocalAdminPasscode,
   type AcademyDatabase,
 } from './store.js';
@@ -99,7 +103,7 @@ const toTeacherRow = (t: Teacher) => ({
   id: t.id,
   name: t.name,
   email: t.email,
-  avatar_url: t.avatarUrl,
+  avatar_url: t.avatarUrl ?? null,
   is_hafiz: t.isHafiz,
   languages: t.languages,
   timezone: t.timezone,
@@ -113,10 +117,10 @@ const fromTeacherRow = (r: Record<string, unknown>): Teacher => ({
   id: String(r.id),
   name: String(r.name),
   email: String(r.email),
-  avatarUrl: String(r.avatar_url || '/images/instructor_portrait_hafiz.jpg'),
+  avatarUrl: r.avatar_url ? String(r.avatar_url) : undefined,
   isHafiz: Boolean(r.is_hafiz),
   languages: (r.languages as string[]) || [],
-  timezone: String(r.timezone || 'Asia/Dhaka'),
+  timezone: String(r.timezone || 'UTC'),
   specialties: (r.specialties as string[]) || [],
   weeklyAvailability: (r.weekly_availability as Teacher['weeklyAvailability']) || [],
   translations: r.translations as Teacher['translations'],
@@ -514,13 +518,56 @@ export const repo = {
     }
   },
 
+  async getSiteSettings(): Promise<SiteSettings> {
+    const sb = getClient();
+    if (!sb) return localSiteSettings;
+    try {
+      const { data, error } = await sb
+        .from('app_settings')
+        .select('value_json')
+        .eq('key', 'site_settings')
+        .maybeSingle();
+      if (error || !data?.value_json) return defaultSiteSettings();
+      return {
+        ...defaultSiteSettings(),
+        ...(data.value_json as Partial<SiteSettings>),
+      };
+    } catch {
+      return defaultSiteSettings();
+    }
+  },
+
+  async saveSiteSettings(next: SiteSettings): Promise<SiteSettings> {
+    const saved: SiteSettings = {
+      ...defaultSiteSettings(),
+      ...next,
+      brandName: (next.brandName || 'Tazdeed').trim() || 'Tazdeed',
+      updatedAt: new Date().toISOString(),
+    };
+    const sb = getClient();
+    if (sb) {
+      const { error } = await sb.from('app_settings').upsert({
+        key: 'site_settings',
+        value_json: saved,
+        updated_at: saved.updatedAt,
+      });
+      if (error) throw new Error(error.message);
+      return saved;
+    }
+    setLocalSiteSettings(saved);
+    return saved;
+  },
+
   async getSnapshot(): Promise<AcademyDatabase> {
     return fetchSnapshot();
   },
 
   async getBootstrap(): Promise<AcademyBootstrapPayload> {
-    const snap = await fetchSnapshot();
-    const claimed = await this.isAdminClaimed();
+    const [snap, claimed, siteSettings] = await Promise.all([
+      fetchSnapshot(),
+      this.isAdminClaimed(),
+      this.getSiteSettings(),
+    ]);
     return {
       dataSource: getClient() ? 'supabase' : 'local-preview',
       hasSupabaseConfig: Boolean(getClient()),
@@ -528,6 +575,7 @@ export const repo = {
       hasAdminPasscodeEnv: hasAdminPasscodeEnv(),
       isAdminClaimed: claimed,
       defaultSpreadsheetId: process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim() || '',
+      siteSettings,
       courses: [...snap.courses].sort((a, b) => a.order - b.order),
       packages: snap.packages,
       teachers: snap.teachers,
@@ -771,6 +819,45 @@ export const repo = {
     else db.payments.unshift(payment);
   },
 
+  async deleteCourse(courseId: string): Promise<boolean> {
+    const sb = getClient();
+    if (sb) {
+      const { error } = await sb.from('courses').delete().eq('id', courseId);
+      if (error) throw new Error(error.message);
+      return true;
+    }
+    const idx = db.courses.findIndex((c) => c.id === courseId);
+    if (idx === -1) return false;
+    db.courses.splice(idx, 1);
+    return true;
+  },
+
+  async deletePackage(packageId: string): Promise<boolean> {
+    const sb = getClient();
+    if (sb) {
+      const { error } = await sb.from('packages').delete().eq('id', packageId);
+      if (error) throw new Error(error.message);
+      return true;
+    }
+    const idx = db.packages.findIndex((p) => p.id === packageId);
+    if (idx === -1) return false;
+    db.packages.splice(idx, 1);
+    return true;
+  },
+
+  async deleteTeacher(teacherId: string): Promise<boolean> {
+    const sb = getClient();
+    if (sb) {
+      const { error } = await sb.from('teachers').delete().eq('id', teacherId);
+      if (error) throw new Error(error.message);
+      return true;
+    }
+    const idx = db.teachers.findIndex((t) => t.id === teacherId);
+    if (idx === -1) return false;
+    db.teachers.splice(idx, 1);
+    return true;
+  },
+
   async insertSyncLog(log: SyncLog): Promise<void> {
     const sb = getClient();
     if (sb) {
@@ -779,29 +866,5 @@ export const repo = {
       return;
     }
     db.syncLogs.unshift(log);
-  },
-
-  async seedStarterCatalog(): Promise<{ courses: number; packages: number; teachers: number }> {
-    const sb = getClient();
-    if (!sb) {
-      return {
-        courses: db.courses.length,
-        packages: db.packages.length,
-        teachers: db.teachers.length,
-      };
-    }
-    const [cRes, pRes, tRes] = await Promise.all([
-      sb.from('courses').upsert(db.courses.map(toCourseRow)),
-      sb.from('packages').upsert(db.packages.map(toPackageRow)),
-      sb.from('teachers').upsert(db.teachers.map(toTeacherRow)),
-    ]);
-    if (cRes.error) throw new Error(cRes.error.message);
-    if (pRes.error) throw new Error(pRes.error.message);
-    if (tRes.error) throw new Error(tRes.error.message);
-    return {
-      courses: db.courses.length,
-      packages: db.packages.length,
-      teachers: db.teachers.length,
-    };
   },
 };

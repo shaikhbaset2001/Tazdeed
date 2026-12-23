@@ -1,7 +1,7 @@
 /**
  * =============================================================================
- * Tazdeed.com — Google Apps Script One-Click Automation & Two-Way Smart Sync
- * Script Version: 1.1.0
+ * Tazdeed — Google Apps Script One-Click Automation & Two-Way Smart Sync
+ * Script Version: 1.2.0
  * Single Source of Truth: /automation/tazdeed-apps-script.gs
  *
  * Security Model:
@@ -21,7 +21,7 @@
  * =============================================================================
  */
 
-var TAZDEED_SCRIPT_VERSION = '1.1.0';
+var TAZDEED_SCRIPT_VERSION = '1.2.0';
 var BACKUP_FOLDER_NAME = 'Tazdeed Backups';
 
 /**
@@ -389,11 +389,11 @@ function ensureHeaderRow_(sheet, expectedColumns) {
 function styleHeaderRow_(sheet, colCount) {
   var headerRange = sheet.getRange(1, 1, 1, Math.max(colCount, sheet.getLastColumn()));
   headerRange
-    .setBackground('#0F4C3A')
-    .setFontColor('#FAF8F3')
+    .setBackground('#1E1B4B')
+    .setFontColor('#FAF9F6')
     .setFontWeight('bold')
     .setVerticalAlignment('middle');
-  sheet.setRowHeight(1, 32);
+  sheet.setRowHeight(1, 34);
   sheet.setFrozenRows(1);
 }
 
@@ -622,7 +622,7 @@ function backupDatabaseToDriveManual() {
 function backupDatabaseToDrive_(isInteractive) {
   requireConfig_();
   var snapshot = {
-    academy: 'Tazdeed.com',
+    academy: 'Tazdeed',
     scriptVersion: TAZDEED_SCRIPT_VERSION,
     exportedAtUtc: new Date().toISOString(),
     tables: {}
@@ -703,7 +703,7 @@ function checkAndNotifyNewRequests_(isInteractive) {
   var lines = [
     'Assalamu Alaikum,',
     '',
-    'Tazdeed.com has received ' + fresh.length + ' new Trial / Onboarding request(s):',
+    'Tazdeed has received ' + fresh.length + ' new Trial / Onboarding request(s):',
     '------------------------------------------------------------'
   ];
 

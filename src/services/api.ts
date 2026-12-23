@@ -5,6 +5,8 @@ import type {
   OnboardingFlowType,
   OnboardingRequest,
   PortalStatePayload,
+  SiteSettings,
+  Teacher,
   TuitionPackage,
   UserRole,
   WeeklySlot,
@@ -161,6 +163,21 @@ export const tazdeedApi = {
       token
     ),
 
+  createCourse: (
+    token: string,
+    payload: {
+      title: string;
+      subtitle: string;
+      description: string;
+      ageGroup: string;
+      onboardingFlow: OnboardingFlowType;
+      focusAreas: string[];
+      imageUrl?: string;
+      stripePaymentLink?: string;
+      isPublished?: boolean;
+    }
+  ) => apiJson<{ course: Course }>('/api/admin/courses', { method: 'POST', body: JSON.stringify(payload) }, token),
+
   updateCourse: (token: string, courseId: string, payload: Partial<Course>) =>
     apiJson<{ course: Course }>(
       `/api/admin/courses/${encodeURIComponent(courseId)}`,
@@ -168,10 +185,40 @@ export const tazdeedApi = {
       token
     ),
 
+  deleteCourse: (token: string, courseId: string) =>
+    apiJson<{ deleted: boolean }>(
+      `/api/admin/courses/${encodeURIComponent(courseId)}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  createPackage: (
+    token: string,
+    payload: {
+      name: string;
+      audience: string;
+      summary: string;
+      monthlyFeeUsd: number;
+      sessionsPerWeek: number;
+      minutesPerSession: number;
+      featured?: boolean;
+      onboardingFlow: OnboardingFlowType;
+      stripePaymentLink?: string;
+      isPublished?: boolean;
+    }
+  ) => apiJson<{ pkg: TuitionPackage }>('/api/admin/packages', { method: 'POST', body: JSON.stringify(payload) }, token),
+
   updatePackage: (token: string, packageId: string, payload: Partial<TuitionPackage>) =>
     apiJson<{ pkg: TuitionPackage }>(
       `/api/admin/packages/${encodeURIComponent(packageId)}`,
       { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deletePackage: (token: string, packageId: string) =>
+    apiJson<{ deleted: boolean }>(
+      `/api/admin/packages/${encodeURIComponent(packageId)}`,
+      { method: 'DELETE' },
       token
     ),
 
@@ -184,8 +231,36 @@ export const tazdeedApi = {
       bio: string;
       isHafiz: boolean;
       languages: string[];
+      specialties?: string[];
+      timezone?: string;
+      avatarUrl?: string;
     }
-  ) => apiJson('/api/admin/teachers', { method: 'POST', body: JSON.stringify(payload) }, token),
+  ) => apiJson<{ teacher: Teacher }>('/api/admin/teachers', { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  updateTeacher: (
+    token: string,
+    teacherId: string,
+    payload: Partial<Teacher> & { roleTitle?: string; bio?: string }
+  ) =>
+    apiJson<{ teacher: Teacher }>(
+      `/api/admin/teachers/${encodeURIComponent(teacherId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteTeacher: (token: string, teacherId: string) =>
+    apiJson<{ deleted: boolean }>(
+      `/api/admin/teachers/${encodeURIComponent(teacherId)}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  updateSiteSettings: (token: string, payload: Partial<SiteSettings>) =>
+    apiJson<{ siteSettings: SiteSettings }>(
+      '/api/admin/site-settings',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
 
   linkGuardianStudent: (token: string, guardianId: string, studentId: string) =>
     apiJson(
@@ -228,11 +303,4 @@ export const tazdeedApi = {
       spreadsheetId?: string;
     }
   ) => apiJson('/api/admin/sync/log', { method: 'POST', body: JSON.stringify(payload) }, token),
-
-  seedStarterCatalog: (token: string) =>
-    apiJson<{ seeded: boolean; courses: number; packages: number; teachers: number }>(
-      '/api/admin/seed-catalog',
-      { method: 'POST' },
-      token
-    ),
 };
