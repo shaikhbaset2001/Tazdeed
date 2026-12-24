@@ -346,6 +346,19 @@ export const tazdeedApi = {
     }
   ) => apiJson('/api/admin/sync/log', { method: 'POST', body: JSON.stringify(payload) }, token),
 
+  getBackendHealth: (token: string) =>
+    apiJson<{
+      googleBackend: {
+        ok: boolean;
+        code: string;
+        message: string;
+        version?: string;
+        spreadsheetId?: string;
+        hasSupabaseCache?: boolean;
+      };
+      hasSupabaseCache: boolean;
+    }>('/api/admin/backend-health', {}, token),
+
   publishPublicCache: (token: string) =>
     apiJson<{
       published: {

@@ -9,26 +9,79 @@ function readEnv(name: string): string {
   return (process.env[name] || '').trim().replace(/^['"]|['"]$/g, '');
 }
 
-export function getAppsScriptWebAppUrl(): string | null {
+export type AppsScriptErrorCode =
+  | 'NOT_CONFIGURED'
+  | 'INVALID_URL_FORMAT'
+  | 'TEST_DEV_URL'
+  | 'AUTH_REQUIRED_ACCESS_NOT_ANYONE'
+  | 'MISSING_DOPOST_OLD_DEPLOYMENT'
+  | 'DEPLOYMENT_NOT_FOUND'
+  | 'SECRET_MISMATCH'
+  | 'NON_JSON_RESPONSE'
+  | 'HTTP_ERROR'
+  | 'TIMEOUT'
+  | 'NETWORK_ERROR';
+
+export class AppsScriptRpcError extends Error {
+  code: AppsScriptErrorCode;
+
+  constructor(code: AppsScriptErrorCode, message: string) {
+    super(message);
+    this.name = 'AppsScriptRpcError';
+    this.code = code;
+  }
+}
+
+function parseRawWebAppUrl(): { url: string | null; issueCode?: AppsScriptErrorCode; issueMessage?: string } {
   const raw = readEnv('APPS_SCRIPT_WEBAPP_URL');
-  if (!raw) return null;
+  if (!raw) return { url: null, issueCode: 'NOT_CONFIGURED' };
+
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') {
-      console.warn('[Apps Script config warning]: APPS_SCRIPT_WEBAPP_URL must use https://');
-      return null;
+      return {
+        url: null,
+        issueCode: 'INVALID_URL_FORMAT',
+        issueMessage: 'APPS_SCRIPT_WEBAPP_URL must start with https://',
+      };
     }
-    if (!ALLOWED_APPS_SCRIPT_HOSTS.has(parsed.hostname.toLowerCase())) {
-      console.warn(
-        '[Apps Script config warning]: APPS_SCRIPT_WEBAPP_URL must point to script.google.com'
-      );
-      return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_APPS_SCRIPT_HOSTS.has(host)) {
+      return {
+        url: null,
+        issueCode: 'INVALID_URL_FORMAT',
+        issueMessage:
+          'APPS_SCRIPT_WEBAPP_URL must be a Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec).',
+      };
     }
-    return parsed.toString();
+    if (/\/dev\/?$/i.test(parsed.pathname)) {
+      return {
+        url: null,
+        issueCode: 'TEST_DEV_URL',
+        issueMessage:
+          'APPS_SCRIPT_WEBAPP_URL ends with /dev (test URL). Deploy a production Web App URL ending with /exec instead.',
+      };
+    }
+    if (!/\/macros\/s\/[^/]+\/exec\/?$/i.test(parsed.pathname) && !/\/a\/macros\/[^/]+\/s\/[^/]+\/exec\/?$/i.test(parsed.pathname)) {
+      return {
+        url: null,
+        issueCode: 'INVALID_URL_FORMAT',
+        issueMessage:
+          'APPS_SCRIPT_WEBAPP_URL must be the deployed Web App URL ending in /exec (not the Apps Script editor /edit link).',
+      };
+    }
+    return { url: parsed.toString() };
   } catch {
-    console.warn('[Apps Script config warning]: Invalid APPS_SCRIPT_WEBAPP_URL');
-    return null;
+    return {
+      url: null,
+      issueCode: 'INVALID_URL_FORMAT',
+      issueMessage: 'APPS_SCRIPT_WEBAPP_URL is not a valid URL.',
+    };
   }
+}
+
+export function getAppsScriptWebAppUrl(): string | null {
+  return parseRawWebAppUrl().url;
 }
 
 export function getAppsScriptSecret(): string {
@@ -88,16 +141,64 @@ export interface AppsScriptPublishSummary {
   siteSettings: boolean;
 }
 
+function classifyHtmlFailure(rawText: string): AppsScriptRpcError {
+  const lower = rawText.toLowerCase();
+  if (lower.includes('script function not found: dopost') || lower.includes('function not found')) {
+    return new AppsScriptRpcError(
+      'MISSING_DOPOST_OLD_DEPLOYMENT',
+      'Your deployed Apps Script Web App is running an older version without doPost(). Paste v2.0.0 code, save, then click Deploy → Manage deployments → Edit → New version → Deploy.'
+    );
+  }
+  if (
+    lower.includes('accounts.google.com') ||
+    lower.includes('servicelogin') ||
+    lower.includes('sign in - google accounts') ||
+    lower.includes('authorization is required')
+  ) {
+    return new AppsScriptRpcError(
+      'AUTH_REQUIRED_ACCESS_NOT_ANYONE',
+      'Google Apps Script Web App requires Google login. In Apps Script click Deploy → Manage deployments → Edit and set "Execute as: Me" and "Who has access: Anyone".'
+    );
+  }
+  if (
+    lower.includes('unable to open the file') ||
+    lower.includes('page not found') ||
+    lower.includes('404')
+  ) {
+    return new AppsScriptRpcError(
+      'DEPLOYMENT_NOT_FOUND',
+      'Google Apps Script Web App deployment URL was not found. Re-copy the active /exec URL from Deploy → Manage deployments.'
+    );
+  }
+  return new AppsScriptRpcError(
+    'NON_JSON_RESPONSE',
+    'Google Apps Script returned HTML instead of JSON. Ensure v2.0.0 is deployed as a New Version with "Execute as: Me" and "Who has access: Anyone".'
+  );
+}
+
+/**
+ * Executes a JSON RPC request against the Google Apps Script Web App.
+ * Explicitly manages Google's 302 POST -> GET /macros/echo redirect while
+ * enforcing strict host allowlisting (prevents SSRF open redirects).
+ */
 async function appsScriptRpc<T>(
   action: string,
   payload: Record<string, unknown> = {},
   timeoutMs = 25000
 ): Promise<T> {
-  const webAppUrl = getAppsScriptWebAppUrl();
+  const urlCheck = parseRawWebAppUrl();
   const secret = getAppsScriptSecret();
-  if (!webAppUrl || !secret) {
-    throw new Error(
-      'Google Sheet Main Backend is not configured. Set APPS_SCRIPT_WEBAPP_URL and APPS_SCRIPT_SECRET.'
+  if (!urlCheck.url) {
+    throw new AppsScriptRpcError(
+      urlCheck.issueCode || 'NOT_CONFIGURED',
+      urlCheck.issueMessage ||
+        'Google Sheet Main Backend is not configured. Set APPS_SCRIPT_WEBAPP_URL and APPS_SCRIPT_SECRET.'
+    );
+  }
+  if (!secret) {
+    throw new AppsScriptRpcError(
+      'NOT_CONFIGURED',
+      'APPS_SCRIPT_SECRET is not set on the server.'
     );
   }
 
@@ -105,42 +206,93 @@ async function appsScriptRpc<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(webAppUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-        Accept: 'application/json',
-      },
-      // Apps Script Web App returns 302 -> script.googleusercontent.com on POST
-      redirect: 'follow',
-      body: JSON.stringify({ secret, action, payload }),
-      signal: controller.signal,
-    });
+    const requestBody = JSON.stringify({ secret, action, payload });
+    let currentUrl = urlCheck.url;
+    let currentMethod: 'POST' | 'GET' = 'POST';
+    let res: Response | null = null;
+
+    for (let hop = 0; hop < 5; hop++) {
+      res = await fetch(currentUrl, {
+        method: currentMethod,
+        headers:
+          currentMethod === 'POST'
+            ? {
+                'Content-Type': 'text/plain;charset=utf-8',
+                Accept: 'application/json',
+              }
+            : { Accept: 'application/json' },
+        redirect: 'manual',
+        body: currentMethod === 'POST' ? requestBody : undefined,
+        signal: controller.signal,
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) break;
+        const nextParsed = new URL(loc, currentUrl);
+        const nextHost = nextParsed.hostname.toLowerCase();
+
+        if (nextHost === 'accounts.google.com') {
+          throw new AppsScriptRpcError(
+            'AUTH_REQUIRED_ACCESS_NOT_ANYONE',
+            'Google Apps Script Web App redirected to Google Sign-In. Set "Who has access: Anyone" under Deploy → Manage deployments.'
+          );
+        }
+        if (nextParsed.protocol !== 'https:' || !ALLOWED_APPS_SCRIPT_HOSTS.has(nextHost)) {
+          throw new AppsScriptRpcError(
+            'NON_JSON_RESPONSE',
+            'Apps Script Web App redirected to an unexpected host. Verify the /exec deployment URL.'
+          );
+        }
+
+        currentUrl = nextParsed.toString();
+        // Google Apps Script responds to POST with 302 -> GET /macros/echo
+        currentMethod = res.status === 307 || res.status === 308 ? currentMethod : 'GET';
+        continue;
+      }
+
+      break;
+    }
+
+    if (!res) {
+      throw new AppsScriptRpcError('NETWORK_ERROR', 'No response received from Google Apps Script.');
+    }
 
     const rawText = await res.text();
+    const trimmed = rawText.trim();
+
     if (!res.ok) {
-      throw new Error(`Google Sheet backend HTTP ${res.status}`);
+      if (trimmed.startsWith('<')) {
+        throw classifyHtmlFailure(trimmed);
+      }
+      throw new AppsScriptRpcError('HTTP_ERROR', `Google Sheet backend HTTP ${res.status}`);
     }
 
     let parsed: { ok?: boolean; data?: T; error?: string };
     try {
-      parsed = JSON.parse(rawText) as { ok?: boolean; data?: T; error?: string };
+      parsed = JSON.parse(trimmed) as { ok?: boolean; data?: T; error?: string };
     } catch {
-      throw new Error(
-        'Google Apps Script did not return valid JSON. Verify the Web App deployment access is set to "Anyone".'
-      );
+      throw classifyHtmlFailure(trimmed);
     }
 
     if (!parsed.ok) {
-      throw new Error(parsed.error || `Google Sheet backend action "${action}" failed.`);
+      const msg = parsed.error || `Google Sheet backend action "${action}" failed.`;
+      if (/unauthorized|secret/i.test(msg)) {
+        throw new AppsScriptRpcError('SECRET_MISMATCH', msg);
+      }
+      throw new AppsScriptRpcError('HTTP_ERROR', msg);
     }
 
     return parsed.data as T;
   } catch (err) {
+    if (err instanceof AppsScriptRpcError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`Google Sheet backend request timed out (${action}).`);
+      throw new AppsScriptRpcError('TIMEOUT', `Google Sheet backend request timed out (${action}).`);
     }
-    throw err;
+    throw new AppsScriptRpcError(
+      'NETWORK_ERROR',
+      err instanceof Error ? err.message : 'Unable to reach Google Apps Script Web App.'
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -149,6 +301,59 @@ async function appsScriptRpc<T>(
 export const appsScriptClient = {
   isConfigured: isAppsScriptConfigured,
   getWebAppUrl: getAppsScriptWebAppUrl,
+
+  async diagnoseConnection(): Promise<{
+    ok: boolean;
+    code: 'OK' | AppsScriptErrorCode;
+    message: string;
+    version?: string;
+    spreadsheetId?: string;
+    hasSupabaseCache?: boolean;
+  }> {
+    const urlCheck = parseRawWebAppUrl();
+    if (!urlCheck.url) {
+      return {
+        ok: false,
+        code: urlCheck.issueCode || 'NOT_CONFIGURED',
+        message:
+          urlCheck.issueMessage ||
+          'APPS_SCRIPT_WEBAPP_URL is not configured on the server yet.',
+      };
+    }
+    if (!getAppsScriptSecret()) {
+      return {
+        ok: false,
+        code: 'NOT_CONFIGURED',
+        message: 'APPS_SCRIPT_SECRET is not configured on the server yet.',
+      };
+    }
+
+    try {
+      const info = await appsScriptRpc<{
+        version: string;
+        spreadsheetId: string;
+        hasSupabaseCache: boolean;
+        driveRootFolderId: string;
+      }>('ping', {}, 15000);
+      return {
+        ok: true,
+        code: 'OK',
+        message: `Connected to Tazdeed Google Sheet Main Backend (v${info.version || '2.0.0'}).`,
+        version: info.version,
+        spreadsheetId: info.spreadsheetId,
+        hasSupabaseCache: info.hasSupabaseCache,
+      };
+    } catch (err) {
+      if (err instanceof AppsScriptRpcError) {
+        return { ok: false, code: err.code, message: err.message };
+      }
+      return {
+        ok: false,
+        code: 'NETWORK_ERROR',
+        message: err instanceof Error ? err.message : 'Connection test failed.',
+      };
+    }
+  },
 
   ping: () =>
     appsScriptRpc<{

@@ -181,6 +181,30 @@ export function AdminPortal({
     setError(null);
   };
 
+  const [backendHealth, setBackendHealth] = useState<{
+    ok: boolean;
+    code: string;
+    message: string;
+  } | null>(null);
+
+  const handleTestGoogleBackend = async () => {
+    clearAlerts();
+    setBusy(true);
+    try {
+      const res = await tazdeedApi.getBackendHealth(token);
+      setBackendHealth(res.googleBackend);
+      if (res.googleBackend.ok) {
+        setNotice(res.googleBackend.message);
+      } else {
+        setError(res.googleBackend.message);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to check Google Sheet backend.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePublishPublicCache = async () => {
     clearAlerts();
     setBusy(true);
@@ -2264,16 +2288,40 @@ export function AdminPortal({
                   All private records (Students, Guardians, Payments, Homework, Reports, Passwords) and master files live exclusively in Google Sheet &amp; Google Drive. Only the 4 public catalog tables (Courses, Packages, Teachers, Site Settings) and public images are cached in Supabase for instant global homepage speed.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={busy || !bootstrap.hasSupabaseConfig}
-                onClick={() => void handlePublishPublicCache()}
-                className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#F59E0B] ${busy ? 'animate-spin' : ''}`} />
-                <span>Publish Public Cache → Supabase</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTestGoogleBackend()}
+                  className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#1E1B4B] bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1E1B4B] rounded-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#1E1B4B] ${busy ? 'animate-spin' : ''}`} />
+                  <span>Test Google Backend</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !bootstrap.hasSupabaseConfig}
+                  onClick={() => void handlePublishPublicCache()}
+                  className="inline-flex items-center gap-2 min-h-11 px-4 py-2.5 text-xs font-semibold text-[#FAF9F6] bg-[#1E1B4B] hover:bg-[#151238] rounded-md cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#F59E0B] ${busy ? 'animate-spin' : ''}`} />
+                  <span>Publish Public Cache → Supabase</span>
+                </button>
+              </div>
             </div>
+
+            {backendHealth && (
+              <div
+                className={`p-3.5 rounded-md border text-xs ${
+                  backendHealth.ok
+                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                }`}
+              >
+                <span className="font-mono font-semibold me-2">[{backendHealth.code}]</span>
+                <span>{backendHealth.message}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-3.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-md space-y-1">

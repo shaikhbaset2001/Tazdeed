@@ -1470,6 +1470,18 @@ export function createApiApp(): Express {
     })
   );
 
+  app.get(
+    '/api/admin/backend-health',
+    requireAuth(['admin']),
+    asyncHandler(async (_req, res) => {
+      const health = await repo.checkGoogleBackendHealth();
+      res.json({
+        googleBackend: health,
+        hasSupabaseCache: repo.isSupabaseLive(),
+      });
+    })
+  );
+
   app.post(
     '/api/admin/publish-public-cache',
     requireAuth(['admin']),

@@ -68,6 +68,7 @@ export type AcademyUploadFolder =
 const PUBLIC_UPLOAD_FOLDERS = new Set<AcademyUploadFolder>(['courses', 'teachers', 'branding']);
 
 let supabaseCacheClient: SupabaseClient | null | undefined = undefined;
+let googlePublicCatalogCooldownUntil = 0;
 
 function getSupabasePublicCache(): SupabaseClient | null {
   if (supabaseCacheClient === undefined) {
@@ -563,10 +564,10 @@ async function fetchSnapshot(): Promise<AcademyDatabase> {
   if (appsScriptClient.isConfigured()) {
     try {
       const raw = await appsScriptClient.getSnapshot();
+      googlePublicCatalogCooldownUntil = 0;
       return mapAppsScriptSnapshot(raw);
-    } catch (err) {
-      console.warn('[Google Sheet Main Backend read warning, using local fallback]:', err);
-      return db;
+    } catch {
+      // Gracefully fall back to Supabase Public Cache + local preview store if Apps Script is temporarily unreachable
     }
   }
 
@@ -592,6 +593,14 @@ export const repo = {
 
   isSupabaseLive(): boolean {
     return Boolean(getSupabasePublicCache());
+  },
+
+  async checkGoogleBackendHealth() {
+    const result = await appsScriptClient.diagnoseConnection();
+    if (result.ok) {
+      googlePublicCatalogCooldownUntil = 0;
+    }
+    return result;
   },
 
   // ── User Credentials (100% Private in Google Sheet `User_Credentials` Tab) ──
@@ -850,9 +859,10 @@ export const repo = {
     }
 
     // Path 2: Read Public Catalog directly from Google Sheet Main Backend (and warm cache)
-    if (hasGoogleBackend) {
+    if (hasGoogleBackend && Date.now() >= googlePublicCatalogCooldownUntil) {
       try {
         const raw = await appsScriptClient.getPublicCatalog();
+        googlePublicCatalogCooldownUntil = 0;
         const courses = (raw.courses || []).map(fromCourseRow).sort((a, b) => a.order - b.order);
         const packages = (raw.packages || [])
           .map(fromPackageRow)
@@ -870,7 +880,9 @@ export const repo = {
             packages,
             teachers,
             siteSettings: raw.siteSettings ? siteSettings : null,
-          }).catch((err) => console.warn('[Supabase Public Cache warm-up warning]:', err));
+          }).catch(() => {
+            // Non-fatal cache warm-up failure
+          });
         }
 
         return {
@@ -886,8 +898,9 @@ export const repo = {
           packages,
           teachers,
         };
-      } catch (err) {
-        console.warn('[Google Sheet getPublicCatalog warning]:', err);
+      } catch {
+        // Brief cooldown prevents repeated slow timeouts on public homepage while Apps Script deployment is being updated
+        googlePublicCatalogCooldownUntil = Date.now() + 30000;
       }
     }
 
